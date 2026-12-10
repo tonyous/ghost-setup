@@ -29,7 +29,7 @@ $Apps = @(
     @{ Id = 'afterburner'; Name = 'MSI Afterburner'; Icon = @("$pf86\MSI Afterburner\MSIAfterburner.exe");                                             Match = @('*\MSI Afterburner\MSIAfterburner.exe'); Mode = 'shape' }
     @{ Id = 'cpuz';        Name = 'CPU-Z';           Icon = @("$pf\CPUID\CPU-Z\cpuz.exe");                                                              Match = @('*\CPU-Z\cpuz.exe') }
     @{ Id = 'gcc';         Name = 'GIGABYTE Control Center'; Icon = @("$pf\GIGABYTE\Control Center\GCC.exe");                                          Match = @('*\GIGABYTE\Control Center\*') }
-    @{ Id = 'ghosttoolbox'; Name = 'Ghost Toolbox';  Icon = @('C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE'); Logo = 'ghost';                                Match = @('*\Ghost Toolbox\GHOST-TOOLBOX*.EXE') }
+    @{ Id = 'ghosttoolbox'; Name = 'Ghost Toolbox';  Icon = @('C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE');                                Match = @('*\Ghost Toolbox\GHOST-TOOLBOX*.EXE') }
     @{ Id = 'opencode';    Name = 'OpenCode';        Icon = @("$la\Programs\ai.opencode.desktop\OpenCode.exe", "$la\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\Programs\ai.opencode.desktop\OpenCode.exe"); Match = @('*\ai.opencode.desktop\OpenCode.exe') }
     @{ Id = 'spotify';     Name = 'Spotify';         Icon = @("$env:APPDATA\Spotify\Spotify.exe");                                                      Match = @('*\Spotify\Spotify.exe') }
     @{ Id = 'obs';         Name = 'OBS Studio';      Icon = @("$pf\obs-studio\bin\64bit\obs64.exe");                                                    Match = @('*\obs-studio\bin\64bit\obs64.exe') }

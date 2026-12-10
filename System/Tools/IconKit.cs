@@ -19,7 +19,8 @@ public static class IconKit
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
     // 256px icon from an .exe/.dll/.ico (largest frame Windows can give)
-    public static Bitmap Extract(string file)
+    public static Bitmap Extract(string file) { return Extract(file, 0); }
+    public static Bitmap Extract(string file, int index)
     {
         if (file.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
         {
@@ -33,7 +34,7 @@ public static class IconKit
             if (fromIco != null) return fromIco;
         }
         IntPtr[] h = new IntPtr[1]; int[] id = new int[1];
-        uint n = PrivateExtractIcons(file, 0, S, S, h, id, 1, 0);
+        uint n = PrivateExtractIcons(file, index, S, S, h, id, 1, 0);
         if (n == 0 || h[0] == IntPtr.Zero) return null;
         Bitmap bm = new Bitmap(S, S, PixelFormat.Format32bppArgb);
         using (Icon ic = Icon.FromHandle(h[0])) using (Graphics g = Graphics.FromImage(bm)) g.DrawIcon(ic, new Rectangle(0, 0, S, S));
@@ -406,6 +407,8 @@ public static class IconKit
     public static int BuildFolders(string dir)
     {
         Directory.CreateDirectory(dir); int n = 0;
+        Bitmap win = Extract(Environment.ExpandEnvironmentVariables(@"%SystemRoot%\System32\imageres.dll"), -3);
+        if (win != null) { foreach (string st in Styles) { using (Bitmap bm = Recolor(win, st)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); n++; } } win.Save(Path.Combine(dir, "_source.png"), ImageFormat.Png); return n; }
         foreach (string st in Styles) { using (Bitmap bm = RenderFolder(st)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); n++; } }
         using (Bitmap y = RenderFolderWindows()) y.Save(Path.Combine(dir, "_source.png"), ImageFormat.Png);
         return n;
@@ -459,12 +462,116 @@ public static class IconKit
     public static int BuildPC(string dir)
     {
         Directory.CreateDirectory(dir); int n = 0;
+        Bitmap win = Extract(Environment.ExpandEnvironmentVariables(@"%SystemRoot%\System32\imageres.dll"), -109);
+        if (win != null) { foreach (string st in Styles) { using (Bitmap bm = Recolor(win, st, true)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); n++; } } win.Save(Path.Combine(dir, "_source.png"), ImageFormat.Png); return n; }
         foreach (string st in Styles) { using (Bitmap bm = RenderPC(st)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); n++; } }
         Canvas c = new Canvas(); double[] bezel = RoundRect(18, 30, 220, 156, 14), screen = RoundRect(28, 40, 200, 134, 7), stand = Max(RoundRect(114, 184, 28, 24, 3), RoundRect(74, 202, 108, 16, 8));
         c.Over(Hex("3A3F4A"), stand, 1); c.Over(Hex("2B2F38"), bezel, 1); ScreenFill(c, screen, TopLight(), Hex("4FC3F7"), Hex("1E88E5"));
         using (Bitmap y = c.ToBitmap()) y.Save(Path.Combine(dir, "_source.png"), ImageFormat.Png);
         return n;
     }
+
+    // ------------------------------------------------------------ recolour: the ORIGINAL icon, only its colours change
+    // Each pixel keeps its shading (how much lighter/darker it is than the icon's main colour), its alpha and its details.
+    // "Body" = the icon's colour (Discord's blurple, Steam's blue, the folder's yellow, the PC's screen...);
+    // on a black/grey icon (Epic) the body is its dark part. White/neutral details (logos, text) stay as they are,
+    // except in the dark looks where they take the accent colour.
+    static void ToHsl(double r, double g, double b, out double h, out double s, out double l)
+    {
+        double mx = Math.Max(r, Math.Max(g, b)), mn = Math.Min(r, Math.Min(g, b)); l = (mx + mn) / 2; double d = mx - mn;
+        if (d < 1e-6) { h = 0; s = 0; return; }
+        s = d / (1 - Math.Abs(2 * l - 1) + 1e-9);
+        if (mx == r) h = ((g - b) / d + 6) % 6; else if (mx == g) h = (b - r) / d + 2; else h = (r - g) / d + 4; h /= 6;
+    }
+    static double Lum(double r, double g, double b) { return 0.30 * r + 0.59 * g + 0.11 * b; }
+
+    public static Bitmap Recolor(Bitmap src, string style) { return Recolor(src, style, false); }
+    public static Bitmap Recolor(Bitmap src, string style, bool screenOnly)
+    {
+        double[] R, G, B; double[] A = ReadArgb(src, out R, out G, out B);
+        int n = S * S; double[] sat = new double[n], L = new double[n], hue = new double[n];
+        for (int i = 0; i < n; i++) { double h, s, l; ToHsl(R[i], G[i], B[i], out h, out s, out l); hue[i] = h; sat[i] = s * Ss(0.04, 0.15, Math.Min(l, 1 - l) * 2); L[i] = Lum(R[i], G[i], B[i]); }
+        // colourful icon or black/grey icon?
+        double sw = 0, ss = 0; for (int i = 0; i < n; i++) if (A[i] > 0.5) { sw += 1; ss += sat[i]; }
+        bool neutral = sw > 0 && ss / sw < 0.12;
+        double[] body = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            double w = neutral ? 1 - Ss(0.30, 0.55, L[i]) : Ss(0.14, 0.38, sat[i]);
+            if (screenOnly) { double hd = Math.Abs(hue[i] - 0.57); hd = Math.Min(hd, 1 - hd); w *= 1 - Ss(0.07, 0.13, hd); }   // This PC: only the blue screen
+            body[i] = w;
+        }
+        // reference brightness of the body, so its own light/dark shading carries over
+        List<double> bl = new List<double>(); for (int i = 0; i < n; i++) if (A[i] > 0.5 && body[i] > 0.6) bl.Add(L[i]);
+        bl.Sort(); double Lref = bl.Count > 0 ? bl[bl.Count / 2] : 0.5; if (Lref < 0.05) Lref = 0.05;
+        bool additive = Lref < 0.2;   // near-black body (Epic): shade by adding, not by ratio
+        // Is the coloured part the logo itself (Xbox sphere, NVIDIA eye, AMP text, folder) or a background behind a light logo (Discord, Steam)?
+        double det = 0; for (int i = 0; i < n; i++) if (A[i] > 0.5 && body[i] < 0.3 && L[i] > 0.6) det += 1;
+        bool logoBody = screenOnly || det / Math.Max(1, sw) < 0.06;
+        // bounding box for gradients
+        int x0 = S, y0 = S, x1 = 0, y1 = 0; for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) if (A[y * S + x] > 0.3) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        double bw = Math.Max(1, x1 - x0), bh = Math.Max(1, y1 - y0);
+        double[] nr = null, ng = null, nb = null; if (style == "galaxy") Nebula(4242, out nr, out ng, out nb);
+        double[] edge = null; Color neon = Color.Empty;
+        if (style.StartsWith("ghost-neon")) { neon = NeonOf(style); double[] am = new double[n]; for (int i = 0; i < n; i++) am[i] = A[i]; edge = Edge(am, 2); }
+
+        double[] oR = new double[n], oG = new double[n], oB = new double[n];
+        for (int y = 0; y < S; y++) for (int x = 0; x < S; x++)
+        {
+            int i = y * S + x; double w = body[i];
+            double tx = (x - x0) / bw, ty = (y - y0) / bh;
+            double cr, cg, cb;                 // body colour for this pixel (before shading)
+            double dr = R[i], dg = G[i], db = B[i];   // detail colour (default: unchanged)
+            bool dark = false; double dk1 = 0, dk2 = 0, dk3 = 0;
+            switch (style)
+            {
+                case "red": Grad2(Hex("FF5A69"), Hex("C21F30"), tx, ty, out cr, out cg, out cb); break;
+                case "purple": Grad2(Hex("B06CFF"), Hex("6A1FD6"), tx, ty, out cr, out cg, out cb); break;
+                case "blurple-pink": Grad2(Hex("5865F2"), Hex("EB459E"), tx, ty, out cr, out cg, out cb); break;
+                case "midnight": Grad2(Hex("2C3070"), Hex("10122A"), tx, ty, out cr, out cg, out cb); if (!neutral) Tint(ref dr, ref dg, ref db, Hex("9AA2FF"), 0.55); break;
+                case "black": Grad2(Hex("2E3035"), Hex("111214"), tx, ty, out cr, out cg, out cb); break;
+                case "white": Grad2(Hex("FFFFFF"), Hex("E3E6EE"), tx, ty, out cr, out cg, out cb); { double ld = Lum(dr, dg, db); if (ld > 0.6) { dr = 0.17; dg = 0.18; db = 0.21; } } break;
+                case "gradient-solid": AmpAt(tx, ty, out cr, out cg, out cb); break;
+                case "gradient": dark = true; dk1 = 0.09; dk2 = 0.075; dk3 = 0.12; AmpAt(tx, ty, out cr, out cg, out cb); { double ld = Lum(dr, dg, db); if (ld > 0.45) { double t2 = Ss(0.45, 0.8, ld); dr = dr * (1 - t2) + cr * t2; dg = dg * (1 - t2) + cg * t2; db = db * (1 - t2) + cb * t2; } } break;
+                case "ghost-neon-purple": case "ghost-neon-red": case "ghost-neon-violet":
+                    dark = true; dk1 = neon.R / 255.0 * 0.12 + 0.03; dk2 = neon.G / 255.0 * 0.12 + 0.025; dk3 = neon.B / 255.0 * 0.12 + 0.04; cr = cg = cb = 0;
+                    Tint(ref dr, ref dg, ref db, Mix(neon, Color.White, 0.55), 0.75); break;
+                case "ghost-phantom": dark = true; dk1 = 0.055; dk2 = 0.045; dk3 = 0.07; cr = cg = cb = 0; Tint(ref dr, ref dg, ref db, Hex("B884FF"), 0.9); break;
+                case "ghost-minimal": dark = true; dk1 = 0.07; dk2 = 0.07; dk3 = 0.08; cr = cg = cb = 0; { double ld = Lum(dr, dg, db); dr = dg = db = ld > 0.5 ? 1.0 : ld; } break;
+                case "galaxy": cr = nr[i] * 1.15; cg = ng[i] * 1.15; cb = nb[i] * 1.15; break;
+                default: throw new ArgumentException("unknown look: " + style);
+            }
+            if (dark && logoBody)
+            {
+                dark = false;
+                switch (style)
+                {
+                    case "gradient": break;   // cr/cg/cb already hold the AMP gradient
+                    case "ghost-phantom": { Color a2 = Hex("A86CFF"); cr = a2.R / 255.0; cg = a2.G / 255.0; cb = a2.B / 255.0; break; }
+                    case "ghost-minimal": cr = cg = cb = 0.93; break;
+                    default: { Color a2 = Mix(neon, Color.White, 0.12); cr = a2.R / 255.0; cg = a2.G / 255.0; cb = a2.B / 255.0; break; }
+                }
+            }
+            if (style == "black" && logoBody) { cr = 0.30; cg = 0.31; cb = 0.34; }
+            if (style == "midnight" && logoBody) Grad2(Hex("8C95FF"), Hex("4E57C8"), tx, ty, out cr, out cg, out cb);
+            if (style == "galaxy" && logoBody) { cr = Cl(0.25 + cr * 1.5); cg = Cl(0.18 + cg * 1.5); cb = Cl(0.35 + cb * 1.4); }
+            double f = L[i] / Lref; double br, bg2, bb;
+            if (additive && !dark) f = 1 + (L[i] - Lref) * 1.6;
+            if (dark) { double k = Math.Min(2.5, Math.Max(0.35, f)); br = dk1 * k; bg2 = dk2 * k; bb = dk3 * k; }
+            else if (f >= 1) { double u = Cl((f - 1) * 0.9); br = cr + (1 - cr) * u; bg2 = cg + (1 - cg) * u; bb = cb + (1 - cb) * u; }
+            else { double k = Math.Max(0.25, f); br = cr * k; bg2 = cg * k; bb = cb * k; }
+            oR[i] = br * w + dr * (1 - w); oG[i] = bg2 * w + dg * (1 - w); oB[i] = bb * w + db * (1 - w);
+            if (edge != null) { double e = edge[i] * 0.9; oR[i] += (neon.R / 255.0 - oR[i]) * e; oG[i] += (neon.G / 255.0 - oG[i]) * e; oB[i] += (neon.B / 255.0 - oB[i]) * e; }
+        }
+        Canvas c = new Canvas(); c.OverRgb(oR, oG, oB, A); return c.ToBitmap();
+    }
+    static void Grad2(Color a, Color b, double tx, double ty, out double r, out double g, out double bl) { double t = Cl(tx * 0.6 + ty * 0.4); r = (a.R + (b.R - a.R) * t) / 255.0; g = (a.G + (b.G - a.G) * t) / 255.0; bl = (a.B + (b.B - a.B) * t) / 255.0; }
+    static void AmpAt(double tx, double ty, out double r, out double g, out double b)
+    {
+        double[,] st = { { 252, 160, 228 }, { 200, 160, 240 }, { 104, 212, 192 } }; double t = Cl(tx * 0.75 + ty * 0.25); int k = t < 0.5 ? 0 : 1; double u = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+        r = (st[k, 0] + (st[k + 1, 0] - st[k, 0]) * u) / 255.0; g = (st[k, 1] + (st[k + 1, 1] - st[k, 1]) * u) / 255.0; b = (st[k, 2] + (st[k + 1, 2] - st[k, 2]) * u) / 255.0;
+    }
+    static void Tint(ref double r, ref double g, ref double b, Color c, double k) { double l = Lum(r, g, b); if (l < 0.45) return; double t = k * Ss(0.45, 0.85, l); r += (c.R / 255.0 * l * 1.1 - r) * t; g += (c.G / 255.0 * l * 1.1 - g) * t; b += (c.B / 255.0 * l * 1.1 - b) * t; r = Cl(r); g = Cl(g); b = Cl(b); }
 
     // ------------------------------------------------------------ nebula (domain-warped fBm + stars)
     static int[] perm = new int[512];
@@ -540,9 +647,9 @@ public static class IconKit
     public static int BuildAll(string iconSource, string dir, string mode)
     {
         Bitmap src = Extract(iconSource); if (src == null) return 0;
-        double[] logo = LogoMask(src, mode); Directory.CreateDirectory(dir); int n = 0;
+        Directory.CreateDirectory(dir); int n = 0;
         src.Save(Path.Combine(dir, "_source.png"), ImageFormat.Png);
-        foreach (string st in Styles) { using (Bitmap bm = Render(logo, st)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); n++; } }
+        foreach (string st in Styles) { using (Bitmap bm = Recolor(src, st)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); n++; } }
         return n;
     }
 }

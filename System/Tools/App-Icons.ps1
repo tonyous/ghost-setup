@@ -1,4 +1,4 @@
-<#
+﻿<#
   App-Icons.ps1 - custom icons for Discord and game launchers (GHOST SETUP)
     -Pick                    window: one row per installed app, click a look per app, or use the ALL row
     -Apply "discord=gradient,steam=ghost-neon-purple"   set looks by name ('original' = put the app's own icon back)
@@ -13,21 +13,43 @@ $Choices = Join-Path $Root 'choices.json'
 $Task    = 'GHOST app icons'
 $pf86 = ${env:ProgramFiles(x86)}; $pf = $env:ProgramFiles; $la = $env:LOCALAPPDATA
 
-# id, name, icon source candidates, shortcut target patterns
+# Id, Name, Icon (source candidates; a scriptblock is run to find it), Match (shortcut target patterns),
+# Mode (how the logo is lifted out of the icon: light / alpha / shape), Kind (app / folders / thispc)
+$Xbox = { $p = Get-AppxPackage Microsoft.GamingApp -ErrorAction SilentlyContinue; if ($p) { Join-Path $p.InstallLocation 'Assets\Xbox_AppList.targetsize-256_altform-unplated.png' } }
 $Apps = @(
-    @{ Id = 'discord';   Name = 'Discord';          Icon = @("$la\Discord\app.ico");                                                                   Match = @("$la\Discord\*") }
-    @{ Id = 'steam';     Name = 'Steam';            Icon = @("$pf86\Steam\steam.exe", "$pf\Steam\steam.exe");                                         Match = @('*\Steam\steam.exe') }
-    @{ Id = 'epic';      Name = 'Epic Games';       Icon = @("$pf\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe", "$pf86\Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe"); Match = @('*\EpicGamesLauncher.exe') }
-    @{ Id = 'battlenet'; Name = 'Battle.net';       Icon = @("$pf86\Battle.net\Battle.net Launcher.exe", "$pf86\Battle.net\Battle.net.exe");          Match = @('*\Battle.net\Battle.net*.exe') }
-    @{ Id = 'ubisoft';   Name = 'Ubisoft Connect';  Icon = @("$pf86\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe", "$pf86\Ubisoft\Ubisoft Game Launcher\upc.exe"); Match = @('*\Ubisoft Game Launcher\*') }
-    @{ Id = 'ea';        Name = 'EA app';           Icon = @("$pf\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe", "$pf\Electronic Arts\EA Desktop\EA Desktop\EALauncher.exe"); Match = @('*\Electronic Arts\EA Desktop\*') }
-    @{ Id = 'gog';       Name = 'GOG Galaxy';       Icon = @("$pf86\GOG Galaxy\GalaxyClient.exe", "$pf\GOG Galaxy\GalaxyClient.exe");                Match = @('*\GOG Galaxy\GalaxyClient.exe') }
-    @{ Id = 'riot';      Name = 'Riot Client';      Icon = @('C:\Riot Games\Riot Client\RiotClientServices.exe');                                     Match = @('*\Riot Client\RiotClientServices.exe') }
-    @{ Id = 'rockstar';  Name = 'Rockstar Games';   Icon = @("$pf\Rockstar Games\Launcher\Launcher.exe", "$pf\Rockstar Games\Launcher\LauncherPatcher.exe"); Match = @('*\Rockstar Games\Launcher\*') }
+    @{ Id = 'discord';     Name = 'Discord';         Icon = @("$la\Discord\app.ico");                                                                   Match = @("$la\Discord\*") }
+    @{ Id = 'steam';       Name = 'Steam';           Icon = @("$pf86\Steam\steam.exe", "$pf\Steam\steam.exe");                                         Match = @('*\Steam\steam.exe') }
+    @{ Id = 'epic';        Name = 'Epic Games';      Icon = @("$pf\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe", "$pf86\Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe"); Match = @('*\EpicGamesLauncher.exe') }
+    @{ Id = 'battlenet';   Name = 'Battle.net';      Icon = @("$pf86\Battle.net\Battle.net Launcher.exe", "$pf86\Battle.net\Battle.net.exe");          Match = @('*\Battle.net\Battle.net*.exe') }
+    @{ Id = 'xbox';        Name = 'Xbox';            Icon = @($Xbox);                                                                                   Match = @('*explorer.exe shell:AppsFolder\Microsoft.GamingApp_*'); Desktop = 'Xbox' }
+    @{ Id = 'nvidia';      Name = 'NVIDIA App';      Icon = @("$pf\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe");                                 Match = @('*\NVIDIA App\CEF\NVIDIA App.exe') }
+    @{ Id = 'amp';         Name = 'AMP';             Icon = @("$la\AMP\amp.exe");                                                                       Match = @('*\AMP\amp.exe'); Mode = 'alpha' }
+    @{ Id = 'brave';       Name = 'Brave';           Icon = @("$pf\BraveSoftware\Brave-Browser\Application\brave.exe");                                Match = @('*\Brave-Browser\Application\brave.exe'); Mode = 'shape' }
+    @{ Id = 'sharex';      Name = 'ShareX';          Icon = @("$pf\ShareX\ShareX.exe");                                                                 Match = @('*\ShareX\ShareX.exe'); Mode = 'alpha' }
+    @{ Id = 'afterburner'; Name = 'MSI Afterburner'; Icon = @("$pf86\MSI Afterburner\MSIAfterburner.exe");                                             Match = @('*\MSI Afterburner\MSIAfterburner.exe'); Mode = 'shape' }
+    @{ Id = 'cpuz';        Name = 'CPU-Z';           Icon = @("$pf\CPUID\CPU-Z\cpuz.exe");                                                              Match = @('*\CPU-Z\cpuz.exe') }
+    @{ Id = 'gcc';         Name = 'GIGABYTE Control Center'; Icon = @("$pf\GIGABYTE\Control Center\GCC.exe");                                          Match = @('*\GIGABYTE\Control Center\*') }
+    @{ Id = 'ghosttoolbox'; Name = 'Ghost Toolbox';  Icon = @('C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE'); Logo = 'ghost';                                Match = @('*\Ghost Toolbox\GHOST-TOOLBOX*.EXE') }
+    @{ Id = 'opencode';    Name = 'OpenCode';        Icon = @("$la\Programs\ai.opencode.desktop\OpenCode.exe", "$la\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\Programs\ai.opencode.desktop\OpenCode.exe"); Match = @('*\ai.opencode.desktop\OpenCode.exe') }
+    @{ Id = 'spotify';     Name = 'Spotify';         Icon = @("$env:APPDATA\Spotify\Spotify.exe");                                                      Match = @('*\Spotify\Spotify.exe') }
+    @{ Id = 'obs';         Name = 'OBS Studio';      Icon = @("$pf\obs-studio\bin\64bit\obs64.exe");                                                    Match = @('*\obs-studio\bin\64bit\obs64.exe') }
+    @{ Id = 'ubisoft';     Name = 'Ubisoft Connect'; Icon = @("$pf86\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe", "$pf86\Ubisoft\Ubisoft Game Launcher\upc.exe"); Match = @('*\Ubisoft Game Launcher\*') }
+    @{ Id = 'ea';          Name = 'EA app';          Icon = @("$pf\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe", "$pf\Electronic Arts\EA Desktop\EA Desktop\EALauncher.exe"); Match = @('*\Electronic Arts\EA Desktop\*') }
+    @{ Id = 'gog';         Name = 'GOG Galaxy';      Icon = @("$pf86\GOG Galaxy\GalaxyClient.exe", "$pf\GOG Galaxy\GalaxyClient.exe");                Match = @('*\GOG Galaxy\GalaxyClient.exe') }
+    @{ Id = 'riot';        Name = 'Riot Client';     Icon = @('C:\Riot Games\Riot Client\RiotClientServices.exe');                                     Match = @('*\Riot Client\RiotClientServices.exe') }
+    @{ Id = 'rockstar';    Name = 'Rockstar Games';  Icon = @("$pf\Rockstar Games\Launcher\Launcher.exe", "$pf\Rockstar Games\Launcher\LauncherPatcher.exe"); Match = @('*\Rockstar Games\Launcher\*') }
+    @{ Id = 'folders';     Name = 'Folders';         Kind = 'folders' }
+    @{ Id = 'thispc';      Name = 'This PC';         Kind = 'thispc' }
 )
+$ShellIcons = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons'           # 3 = folder, 4 = open folder
+$PcIconKey  = 'HKCU:\Software\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\DefaultIcon'
 
 function Say([string]$t, [string]$c = 'Gray') { if (-not $Quiet) { Write-Host "    $t" -ForegroundColor $c } }
-function Get-IconSource($app) { foreach ($p in $app.Icon) { if (Test-Path $p) { return $p } }; $null }
+function Get-Kind($app) { if ($app.Kind) { $app.Kind } else { 'app' } }
+function Get-IconSource($app) {
+    if ((Get-Kind $app) -ne 'app') { return 'builtin' }
+    foreach ($p in $app.Icon) { if ($p -is [scriptblock]) { $p = & $p }; if ($p -and (Test-Path $p)) { return $p } }; $null
+}
 function Get-InstalledApps { $Apps | Where-Object { Get-IconSource $_ } }
 
 function Install-Kit {
@@ -35,21 +57,33 @@ function Install-Kit {
     foreach ($f in 'App-Icons.ps1', 'IconKit.cs') { $src = Join-Path $PSScriptRoot $f; if ((Test-Path $src) -and ($PSScriptRoot -ne $Root)) { Copy-Item $src (Join-Path $Root $f) -Force } }
     $ex = Join-Path $PSScriptRoot 'AppIconExtras'; if ((Test-Path $ex) -and ($PSScriptRoot -ne $Root)) { Copy-Item $ex (Join-Path $Root 'extras') -Recurse -Force }
 }
+function Get-KitFile { $cs = Join-Path $Root 'IconKit.cs'; if (-not (Test-Path $cs)) { $cs = Join-Path $PSScriptRoot 'IconKit.cs' }; $cs }
 function Load-Kit {
     if ('IconKit' -as [type]) { return }
     Add-Type -AssemblyName System.Drawing
-    $cs = Join-Path $Root 'IconKit.cs'; if (-not (Test-Path $cs)) { $cs = Join-Path $PSScriptRoot 'IconKit.cs' }
-    Add-Type -Path $cs -ReferencedAssemblies System.Drawing
+    Add-Type -Path (Get-KitFile) -ReferencedAssemblies System.Drawing
 }
-# builds (or rebuilds after an app update changed its icon) every look for one app
+# builds (or rebuilds after an app update or a new icon kit) every look for one app
 function Build-App($app) {
     $src = Get-IconSource $app; if (-not $src) { return $false }
     $dir = Join-Path $Root $app.Id; $stamp = Join-Path $dir '_source.txt'
-    $sig = '{0}|{1}|{2}' -f $src, (Get-Item $src).Length, (Get-Item $src).LastWriteTimeUtc.Ticks
+    $kit = (Get-Item (Get-KitFile)).Length
+    $sig = if ($src -eq 'builtin') { "builtin|$kit" } else { '{0}|{1}|{2}|{3}' -f $src, (Get-Item $src).Length, (Get-Item $src).LastWriteTimeUtc.Ticks, $kit }
     $looks = @(Get-Looks $app)
     $have = (Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $sig) -and -not ($looks | Where-Object { -not (Test-Path (Join-Path $dir "$_.ico")) })
     if ($have) { return $true }
-    Load-Kit; [void][IconKit]::BuildAll($src, $dir)
+    Load-Kit
+    switch (Get-Kind $app) {
+        'folders' { [void][IconKit]::BuildFolders($dir) }
+        'thispc'  { [void][IconKit]::BuildPC($dir) }
+        default {
+            $logoSrc = $src
+            if ($app.Logo -eq 'ghost') { $g = Join-Path $Root 'extras\discord\ghost-spectre.png'; if (Test-Path $g) { $logoSrc = $g } }   # Ghost Toolbox wears the Ghost Spectre ghost
+            $mode = if ($app.Mode) { $app.Mode } else { 'light' }
+            [void][IconKit]::BuildAll($logoSrc, $dir, $mode)
+            if ($logoSrc -ne $src) { $o = [IconKit]::Extract($src); if ($o) { $o.Save((Join-Path $dir '_source.png')) } }
+        }
+    }
     $ex = Join-Path $Root "extras\$($app.Id)"; if (Test-Path $ex) { Copy-Item (Join-Path $ex '*') $dir -Force }
     Set-Content $stamp $sig -Encoding ascii
     return $true
@@ -59,36 +93,63 @@ function Get-Looks($app) {
     $ex = Join-Path $Root "extras\$($app.Id)"; if (Test-Path $ex) { $l += @(Get-ChildItem $ex -Filter *.ico | ForEach-Object BaseName) }
     $l
 }
-function Read-Choices { $h = @{}; if (Test-Path $Choices) { (Get-Content $Choices -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $h[$_.Name] = $_.Value } }; $h }
+# choices.json v2: the old blurple->pink look was renamed from 'gradient' to 'blurple-pink' when AMP's gradient took the name
+function ConvertTo-V2($h) { if (-not $h.ContainsKey('_v')) { foreach ($k in @($h.Keys)) { if ($h[$k] -eq 'gradient') { $h[$k] = 'blurple-pink' } }; $h['_v'] = 2 }; $h }
+function Read-Choices { $h = @{}; if (Test-Path $Choices) { (Get-Content $Choices -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $h[$_.Name] = $_.Value } }; if ($h.Count) { $h = ConvertTo-V2 $h } else { $h['_v'] = 2 }; $h }
 function Save-Choices($h) { ($h | ConvertTo-Json) | Set-Content $Choices -Encoding UTF8 }
 
 function Get-AppLinks($app) {
+    if (-not $app.Match) { return }
     $sh = New-Object -ComObject WScript.Shell
     $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
               [Environment]::GetFolderPath('CommonPrograms'), (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'))
     foreach ($f in (Get-ChildItem $dirs -Recurse -Filter *.lnk -ErrorAction SilentlyContinue)) {
-        $s = $sh.CreateShortcut($f.FullName)
-        foreach ($m in $app.Match) { if ($s.TargetPath -like $m) { [pscustomobject]@{ Path = $f.FullName; Link = $s }; break } }
+        $s = $sh.CreateShortcut($f.FullName); $full = "$($s.TargetPath) $($s.Arguments)"
+        foreach ($m in $app.Match) { if ($s.TargetPath -like $m -or $full -like $m) { [pscustomobject]@{ Path = $f.FullName; Link = $s }; break } }
     }
 }
 function Get-OriginalIcon($app) { $src = Get-IconSource $app; if ($src -like '*.ico') { "$src,0" } else { ",0" } }   # ",0" = the program's own icon
+function Restart-Explorer { Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 800; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe } }
+$script:NeedExplorer = $false
 
 function Set-AppIcon($app, [string]$look) {
-    $want = if ($look -eq 'original') { Get-OriginalIcon $app } else { "$(Join-Path (Join-Path $Root $app.Id) "$look.ico"),0" }
-    $changed = 0
+    $ico = Join-Path (Join-Path $Root $app.Id) "$look.ico"
+    switch (Get-Kind $app) {
+        'folders' {   # every folder in Explorer (all users) - 'original' removes the override
+            $want = if ($look -eq 'original') { $null } else { "$ico,0" }
+            $now = (Get-ItemProperty $ShellIcons -Name '3' -ErrorAction SilentlyContinue).'3'
+            if ($now -eq $want) { return 0 }
+            if ($want) { New-Item $ShellIcons -Force | Out-Null; Set-ItemProperty $ShellIcons '3' $want; Set-ItemProperty $ShellIcons '4' $want }
+            else { Remove-ItemProperty $ShellIcons -Name '3', '4' -ErrorAction SilentlyContinue }
+            $script:NeedExplorer = $true; return 1
+        }
+        'thispc' {
+            $want = if ($look -eq 'original') { $null } else { "$ico,0" }
+            $now = (Get-ItemProperty $PcIconKey -ErrorAction SilentlyContinue).'(default)'
+            if ($now -eq $want) { return 0 }
+            if ($want) { New-Item $PcIconKey -Force | Out-Null; Set-Item $PcIconKey -Value $want } else { Remove-Item $PcIconKey -Force -ErrorAction SilentlyContinue }
+            $script:NeedExplorer = $true; return 1
+        }
+    }
+    $want = if ($look -eq 'original') { Get-OriginalIcon $app } else { "$ico,0" }
+    $changed = 0; $sh = New-Object -ComObject WScript.Shell
     if ($app.Id -eq 'discord' -and $look -ne 'original') {   # Discord also gets a desktop shortcut + taskbar pin
-        $exe = Join-Path $la 'Discord\Discord.exe'; $links = @(Get-AppLinks $app); $sh = New-Object -ComObject WScript.Shell
+        $exe = Join-Path $la 'Discord\Discord.exe'; $links = @(Get-AppLinks $app)
         $desk = [Environment]::GetFolderPath('Desktop'); $pin = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
         foreach ($d in $desk, $pin) { if ((Test-Path $exe) -and -not ($links | Where-Object { $_.Path -like "$d\*" })) {
             New-Item -ItemType Directory -Force $d | Out-Null; $s = $sh.CreateShortcut((Join-Path $d 'Discord.lnk'))
             $s.TargetPath = $exe; $s.Arguments = '--processStart Discord.exe'; $s.WorkingDirectory = Split-Path $exe; $s.IconLocation = $want; $s.Save(); $changed++ } }
     }
+    if ($app.Desktop) {   # Store apps (Xbox) have no shortcut file to change: make a desktop one; 'original' removes it again
+        $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) "$($app.Desktop).lnk"
+        if ($look -eq 'original') { if (Test-Path $lnk) { if ($sh.CreateShortcut($lnk).Description -eq 'GHOST icon') { Remove-Item $lnk -Force; $changed++ } }; return $changed }
+        if (-not (Test-Path $lnk)) { $s = $sh.CreateShortcut($lnk); $s.TargetPath = "$env:WINDIR\explorer.exe"; $s.Arguments = 'shell:AppsFolder\Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App'; $s.Description = 'GHOST icon'; $s.IconLocation = $want; $s.Save(); $changed++ }
+    }
     foreach ($l in @(Get-AppLinks $app)) {
         if ($l.Link.IconLocation -ne $want) { try { $l.Link.IconLocation = $want; $l.Link.Save(); $changed++ } catch { Say "Could not change $($l.Path) ($($_.Exception.Message))" 'Yellow' } }
     }
     return $changed
-}
-function Update-Shell { Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue }
+}function Update-Shell { Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue }
 
 function Register-RepairTask {
     Unregister-ScheduledTask -TaskName 'GHOST Discord icon' -Confirm:$false -ErrorAction SilentlyContinue   # older Discord-only version
@@ -110,17 +171,17 @@ function Show-Picker {
     $cur = Read-Choices; $sel = @{}; foreach ($a in $apps) { $sel[$a.Id] = if ($cur[$a.Id]) { $cur[$a.Id] } else { 'original' } }
     $looks = @([IconKit]::Styles); $extra = @{}; foreach ($a in $apps) { $extra[$a.Id] = @(Get-Looks $a | Where-Object { $looks -notcontains $_ }) }
     $cols = @('original') + $looks + @($extra.Values | ForEach-Object { $_ } | Select-Object -Unique)
-    $cell = 62; $left = 150; $top = 70
+    $cell = 62; $left = 170; $top = 96
     $f = New-Object Windows.Forms.Form; $f.Text = 'GHOST SETUP - app icons'; $f.BackColor = [Drawing.Color]::FromArgb(20, 20, 24); $f.ForeColor = [Drawing.Color]::White
     $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true; $f.Font = New-Object Drawing.Font 'Segoe UI', 9
-    $hdr = New-Object Windows.Forms.Label; $hdr.Text = 'Click a look for each app - or click one in the ALL APPS row to give every app the same look.'; $hdr.AutoSize = $true; $hdr.Location = '16,12'; $hdr.Font = New-Object Drawing.Font 'Segoe UI', 10, ([Drawing.FontStyle]::Bold); $f.Controls.Add($hdr)
+    $hdr = New-Object Windows.Forms.Label; $hdr.Text = 'Pick a look per row - or click one in the ALL row to give everything the same look.'; $hdr.AutoSize = $true; $hdr.Location = '16,12'; $hdr.Font = New-Object Drawing.Font 'Segoe UI', 10, ([Drawing.FontStyle]::Bold); $f.Controls.Add($hdr)
     $tip = New-Object Windows.Forms.ToolTip
     $hl = [Drawing.Color]::FromArgb(180, 76, 255); $dim = [Drawing.Color]::FromArgb(45, 45, 52)
     $script:btn = @{}
     # column names
     for ($c = 0; $c -lt $cols.Count; $c++) { $lb = New-Object Windows.Forms.Label; $lb.Text = ($cols[$c] -replace '^ghost-', 'g-'); $lb.Font = New-Object Drawing.Font 'Segoe UI', 7; $lb.ForeColor = [Drawing.Color]::Silver
         $lb.Size = New-Object Drawing.Size ($cell - 2), 28; $lb.TextAlign = 'BottomCenter'; $lb.Location = New-Object Drawing.Point ($left + $c * $cell), ($top - 30); $f.Controls.Add($lb) }
-    $rows = @(@{ Id = '*'; Name = 'ALL APPS' }) + $apps
+    $rows = @(@{ Id = '*'; Name = 'ALL' }) + $apps
     for ($r = 0; $r -lt $rows.Count; $r++) {
         $a = $rows[$r]; $y = $top + $r * ($cell + 6) + $(if ($r -gt 0) { 10 } else { 0 })
         $nl = New-Object Windows.Forms.Label; $nl.Text = $a.Name; $nl.AutoSize = $false; $nl.Size = New-Object Drawing.Size ($left - 20), $cell; $nl.TextAlign = 'MiddleLeft'; $nl.Location = New-Object Drawing.Point 16, $y
@@ -146,12 +207,13 @@ function Show-Picker {
         }
     }
     foreach ($k in @($script:btn.Keys)) { $kid, $klk = $k -split '\|', 2; if ($kid -ne '*' -and $sel[$kid] -eq $klk) { $script:btn[$k].FlatAppearance.BorderColor = $hl; $script:btn[$k].FlatAppearance.BorderSize = 3 } }
-    $yb = $top + $rows.Count * ($cell + 6) + 24
+    $yb = 8
     $ok = New-Object Windows.Forms.Button; $ok.Text = 'Apply'; $ok.Size = '140,36'; $ok.FlatStyle = 'Flat'; $ok.BackColor = [Drawing.Color]::FromArgb(110, 50, 170); $ok.Font = New-Object Drawing.Font 'Segoe UI', 10, ([Drawing.FontStyle]::Bold)
     $ok.Location = New-Object Drawing.Point ($left + $cols.Count * $cell - 300), $yb; $ok.Add_Click({ $script:result = $sel; $f.Close() }); $f.Controls.Add($ok)
     $cn = New-Object Windows.Forms.Button; $cn.Text = 'Skip (no change)'; $cn.Size = '150,36'; $cn.FlatStyle = 'Flat'; $cn.BackColor = [Drawing.Color]::FromArgb(40, 40, 48)
     $cn.Location = New-Object Drawing.Point ($left + $cols.Count * $cell - 150), $yb; $cn.Add_Click({ $script:result = $null; $f.Close() }); $f.Controls.Add($cn)
-    $f.ClientSize = New-Object Drawing.Size ($left + $cols.Count * $cell + 16), ($yb + 52)
+    $full = $top + $rows.Count * ($cell + 6) + 30; $maxH = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height - 60
+    $f.AutoScroll = $true; $f.ClientSize = New-Object Drawing.Size ($left + $cols.Count * $cell + 36), ([math]::Min($full, $maxH))
     $script:result = $null; [void]$f.ShowDialog(); return $script:result
 }
 
@@ -174,6 +236,7 @@ if ($Pick) { $plan = Show-Picker; if (-not $plan) { Say 'App icons: no change' '
 elseif ($All) { foreach ($a in Get-InstalledApps) { $plan[$a.Id] = $All } }
 elseif ($Apply) { foreach ($pair in ($Apply -split '[,;]')) { $k, $v = $pair -split '=', 2; if ($k -and $v) { $plan[$k.Trim().ToLower()] = $v.Trim() } } }
 else { Say 'Use -Pick, -All <look> or -Apply "app=look,..."' 'Yellow'; return }
+$plan.Remove('_v')
 
 $ch = Read-Choices; $done = @()
 foreach ($app in $Apps) {
@@ -182,8 +245,8 @@ foreach ($app in $Apps) {
     $lk = $plan[$app.Id]
     if ($lk -ne 'original') { [void](Build-App $app); if (-not (Test-Path (Join-Path (Join-Path $Root $app.Id) "$lk.ico"))) { Say "$($app.Name): no look called '$lk'" 'Red'; continue } }
     $n = Set-AppIcon $app $lk; $ch[$app.Id] = $lk; $done += "$($app.Name)=$lk"
-    Say "$($app.Name): $lk ($n shortcut(s) updated)" 'Green'
+    Say "$($app.Name): $lk ($n change(s))" 'Green'
 }
-Save-Choices $ch; Update-Shell
-if ($ch.Values | Where-Object { $_ -ne 'original' }) { Register-RepairTask } else { Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue }
+Save-Choices $ch; Update-Shell; if ($script:NeedExplorer) { Say 'Restarting Explorer so folders / This PC show the new look...' 'Cyan'; Restart-Explorer }
+if ($ch.Keys | Where-Object { $_ -notlike '_*' -and $ch[$_] -ne 'original' }) { Register-RepairTask } else { Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue }
 return ($done -join ', ')

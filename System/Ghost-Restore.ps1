@@ -1241,6 +1241,9 @@ else {
 # Kept after app updates by a small logon task. Icons are built from each app's own icon.
 $aiTool = Join-Path $Root 'Tools\App-Icons.ps1'
 $aiWas = @{}; if ($Mf.AppIcons) { $Mf.AppIcons.PSObject.Properties | ForEach-Object { $aiWas[$_.Name] = $_.Value } } elseif ($Mf.DiscordIcon) { $aiWas['discord'] = $Mf.DiscordIcon }
+# backups made before AMP's gradient took the name 'gradient' meant the blurple->pink look
+if (-not $aiWas.ContainsKey('_v')) { foreach ($k in @($aiWas.Keys)) { if ($aiWas[$k] -eq 'gradient') { $aiWas[$k] = 'blurple-pink' } } }
+$aiWas.Remove('_v')
 $aiDesc = if ($aiWas.Count) { ($aiWas.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ' } else { 'none' }
 if (-not (Test-Path $aiTool)) { Add-Result 'WARN' 'Icons' 'Tools\App-Icons.ps1 missing' }
 elseif ($DryRun) { Add-Result 'DRY' 'Icons' "Would: show the app icon picker (backup PC used: $aiDesc)" }

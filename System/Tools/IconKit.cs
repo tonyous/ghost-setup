@@ -21,6 +21,12 @@ public static class IconKit
     // 256px icon from an .exe/.dll/.ico (largest frame Windows can give)
     public static Bitmap Extract(string file)
     {
+        if (file.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+        {
+            Bitmap p = new Bitmap(S, S, PixelFormat.Format32bppArgb);
+            using (Bitmap raw = new Bitmap(file)) using (Graphics g = Graphics.FromImage(p)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(raw, 0, 0, S, S); }
+            return p;
+        }
         if (file.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
         {
             Bitmap fromIco = ReadIco256(file);
@@ -74,9 +80,21 @@ public static class IconKit
     }
 
     // Logo = the light (or, on a light icon, the dark) part of the icon, centred and sized like Discord's logo
-    public static double[] LogoMask(Bitmap src)
+    public static double[] LogoMask(Bitmap src) { return LogoMask(src, "light"); }
+    // light: the light part of the icon is the logo (Discord, Steam, Epic, NVIDIA, Xbox...)
+    // alpha: the whole coloured shape is the logo (AMP text, ShareX swirl, OpenCode cube)
+    // shape: the coloured shape, with its contrasting details cut out (Brave's lion face)
+    public static double[] LogoMask(Bitmap src, string mode)
     {
         double[] r, g, b; double[] a = ReadArgb(src, out r, out g, out b);
+        if (mode == "alpha" || mode == "shape")
+        {
+            double[] m0 = new double[S * S]; List<double> ls = new List<double>(); double[] lm = new double[S * S];
+            for (int i = 0; i < S * S; i++) { lm[i] = 0.30 * r[i] + 0.59 * g[i] + 0.11 * b[i]; if (a[i] > 0.6) ls.Add(lm[i]); }
+            ls.Sort(); double med = ls.Count > 0 ? ls[ls.Count / 2] : 0.5;
+            for (int i = 0; i < S * S; i++) { double cut = mode == "shape" ? Ss(0.22, 0.38, Math.Abs(lm[i] - med)) : 0; m0[i] = Cl(a[i] * 1.03) * (1 - cut); }
+            return Normalize(m0, 156.0);
+        }
         List<double> lums = new List<double>();
         double[] lum = new double[S * S];
         for (int i = 0; i < S * S; i++) { lum[i] = 0.30 * r[i] + 0.59 * g[i] + 0.11 * b[i]; if (a[i] > 0.6) lums.Add(lum[i]); }
@@ -99,7 +117,7 @@ public static class IconKit
         int x0 = S, y0 = S, x1 = -1, y1 = -1;
         for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) if (m[y * S + x] > 0.3) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
         if (x1 < 0) return m;
-        double bw = x1 - x0 + 1, bh = y1 - y0 + 1, k = size / Math.Max(bw, bh);
+        double bw = x1 - x0 + 1, bh = y1 - y0 + 1; if (bw / bh > 2.2) size *= 1.22; double k = size / Math.Max(bw, bh);
         Bitmap src = MaskToBmp(m, Color.White), dst = new Bitmap(S, S, PixelFormat.Format32bppArgb);
         using (Graphics gr = Graphics.FromImage(dst))
         {
@@ -198,6 +216,21 @@ public static class IconKit
             Marshal.Copy(px, 0, bd.Scan0, px.Length); bm.UnlockBits(bd); return bm;
         }
     }
+    static double[] Scale(double[] a, double k) { double[] o = new double[S * S]; for (int i = 0; i < S * S; i++) o[i] = a[i] * k; return o; }
+    static double[] TopLight() { double[] o = new double[S * S]; for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) o[y * S + x] = Cl(1 - y / (S * 0.55)); return o; }
+    // AMP's colours, measured from its icon: pink FCA0E4 -> lavender C8A0F0 -> teal 68D4C0, left to right, a little slanted
+    static void AmpGradient(out double[] R, out double[] G, out double[] B)
+    {
+        R = new double[S * S]; G = new double[S * S]; B = new double[S * S];
+        double[,] st = { { 252, 160, 228 }, { 200, 160, 240 }, { 104, 212, 192 } };
+        for (int y = 0; y < S; y++) for (int x = 0; x < S; x++)
+        {
+            double t = Cl(((x - 52) * 0.82 + (y - 52) * 0.30) / 162.0); int k = t < 0.5 ? 0 : 1; double u = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+            double dk = 1 - 0.12 * (y / (double)S);
+            int i = y * S + x;
+            R[i] = (st[k, 0] + (st[k + 1, 0] - st[k, 0]) * u) / 255.0 * dk; G[i] = (st[k, 1] + (st[k + 1, 1] - st[k, 1]) * u) / 255.0 * dk; B[i] = (st[k, 2] + (st[k + 1, 2] - st[k, 2]) * u) / 255.0 * dk;
+        }
+    }
     static double[] Mul(double[] a, double[] b) { double[] o = new double[S * S]; for (int i = 0; i < S * S; i++) o[i] = a[i] * b[i]; return o; }
     static Color Hex(string h) { return Color.FromArgb(Convert.ToInt32(h.Substring(0, 2), 16), Convert.ToInt32(h.Substring(2, 2), 16), Convert.ToInt32(h.Substring(4, 2), 16)); }
     static Color Mix(Color a, Color b, double t) { return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t)); }
@@ -216,7 +249,7 @@ public static class IconKit
     }
 
     // ------------------------------------------------------------ looks
-    public static readonly string[] Styles = { "ghost-neon-purple", "ghost-neon-red", "ghost-neon-violet", "ghost-phantom", "ghost-minimal", "galaxy", "black", "red", "purple", "white", "gradient", "midnight" };
+    public static readonly string[] Styles = { "ghost-neon-purple", "ghost-neon-red", "ghost-neon-violet", "ghost-phantom", "ghost-minimal", "galaxy", "gradient", "gradient-solid", "black", "red", "purple", "white", "blurple-pink", "midnight" };
 
     public static Bitmap Render(double[] logo, string style)
     {
@@ -260,7 +293,28 @@ public static class IconKit
             case "red": Flat(c, logo, Hex("FF4D5E"), Hex("C21F30"), Color.White); break;
             case "purple": Flat(c, logo, Hex("A55BFF"), Hex("6A1FD6"), Color.White); break;
             case "white": Flat(c, logo, Hex("FFFFFF"), Hex("E6E8F0"), Hex("5865F2")); break;
-            case "gradient": Flat(c, logo, Hex("5865F2"), Hex("EB459E"), Color.White); break;
+            case "blurple-pink": Flat(c, logo, Hex("5865F2"), Hex("EB459E"), Color.White); break;
+            case "gradient":   // AMP style: dark disc, logo filled with the pink -> lavender -> teal gradient and glowing in it
+                {
+                    double[] r, g, b; AmpGradient(out r, out g, out b);
+                    double[] ring = RingMask(DISC - 4.5, 2.2);
+                    GradientDisc(c, Hex("15131C"), Hex("050407"), true);
+                    c.OverRgb(r, g, b, Scale(Mul(Blur(logo, 9), disc), 0.55));
+                    c.OverRgb(r, g, b, Scale(Mul(Blur(ring, 3), disc), 0.6));
+                    c.OverRgb(r, g, b, ring);
+                    c.OverRgb(r, g, b, logo);
+                    c.Over(Color.White, Mul(logo, TopLight()), 0.28);   // glossy top
+                    break;
+                }
+            case "gradient-solid":   // AMP gradient disc, dark logo
+                {
+                    double[] r, g, b; AmpGradient(out r, out g, out b);
+                    c.OverRgb(r, g, b, disc);
+                    c.Over(Color.White, Mul(disc, TopLight()), 0.22);
+                    c.Over(Hex("2A1838"), Mul(Blur(logo, 3), disc), 0.35);
+                    c.Over(Hex("16101F"), logo, 1.0);
+                    break;
+                }
             case "midnight": Flat(c, logo, Hex("1E2040"), Hex("090A14"), Hex("7983FF")); break;
             default: throw new ArgumentException("unknown look: " + style);
         }
@@ -276,6 +330,140 @@ public static class IconKit
         c.Over(neon, Mul(Blur(ring, 4), disc), 0.8);
         c.Over(neon, ring, 1.0);
         c.Over(Color.FromArgb(255, 250, 255), logo, 1.0);
+    }
+
+    // ------------------------------------------------------------ folders (Windows folder icon, same looks)
+    static double[] RoundRect(float x, float y, float w, float h, float rad)
+    {
+        using (Bitmap bm = new Bitmap(S, S, PixelFormat.Format32bppArgb)) using (Graphics g = Graphics.FromImage(bm))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using (GraphicsPath p = new GraphicsPath())
+            {
+                float d = rad * 2; p.AddArc(x, y, d, d, 180, 90); p.AddArc(x + w - d, y, d, d, 270, 90); p.AddArc(x + w - d, y + h - d, d, d, 0, 90); p.AddArc(x, y + h - d, d, d, 90, 90); p.CloseFigure();
+                g.FillPath(Brushes.White, p);
+            }
+            double[] r, gg, b; return ReadArgb(bm, out r, out gg, out b);
+        }
+    }
+    static double[] Max(double[] a, double[] b) { double[] o = new double[S * S]; for (int i = 0; i < S * S; i++) o[i] = Math.Max(a[i], b[i]); return o; }
+    static double[] Edge(double[] m, int w) { double[] e = Blur(m, w); double[] o = new double[S * S]; for (int i = 0; i < S * S; i++) o[i] = Cl(m[i] - Ss(0.82, 0.98, e[i]) * m[i]) ; return o; }
+
+    public static Bitmap RenderFolder(string style)
+    {
+        double[] back = Max(RoundRect(22, 50, 212, 160, 16), RoundRect(22, 36, 92, 44, 13));
+        double[] front = RoundRect(22, 84, 212, 134, 16);
+        double[] all = Max(back, front), top = TopLight();
+        double[] frontEdge = Edge(front, 2), allEdge = Edge(all, 2);
+        Canvas c = new Canvas();
+        switch (style)
+        {
+            case "ghost-neon-purple": NeonFolder(c, back, front, all, frontEdge, allEdge, Hex("B44CFF")); break;
+            case "ghost-neon-red": NeonFolder(c, back, front, all, frontEdge, allEdge, Hex("FF2E4D")); break;
+            case "ghost-neon-violet": NeonFolder(c, back, front, all, frontEdge, allEdge, Hex("8F5BFF")); break;
+            case "ghost-phantom":
+                c.Over(Hex("B05CFF"), Blur(all, 6), 0.55); c.Over(Hex("08070B"), back, 1.0); c.Over(Hex("0E0C13"), front, 1.0);
+                c.Over(Hex("C88CFF"), Max(allEdge, frontEdge), 1.0); break;
+            case "ghost-minimal":
+                c.Over(Hex("141417"), back, 1.0); c.Over(Hex("1E1E23"), front, 1.0); c.Over(Color.White, Max(allEdge, frontEdge), 1.0); break;
+            case "galaxy":
+                { double[] r, g, b; Nebula(4242, out r, out g, out b);
+                  c.OverRgb(r, g, b, back); c.Over(Color.Black, back, 0.35); c.OverRgb(r, g, b, front); c.Over(Hex("E9DDFF"), frontEdge, 0.7); break; }
+            case "gradient":   // dark folder, AMP-gradient edges and glow
+                { double[] r, g, b; AmpGradientFull(out r, out g, out b);
+                  c.OverRgb(r, g, b, Scale(Blur(all, 7), 0.45)); c.Over(Hex("0C0B10"), back, 1.0); c.Over(Hex("15131C"), front, 1.0);
+                  c.OverRgb(r, g, b, Max(allEdge, frontEdge)); break; }
+            case "gradient-solid":   // AMP gradient folder
+                { double[] r, g, b; AmpGradientFull(out r, out g, out b);
+                  c.OverRgb(r, g, b, back); c.Over(Hex("1A1024"), back, 0.30); c.OverRgb(r, g, b, front); c.Over(Color.White, Mul(front, top), 0.25); break; }
+            case "black": FlatFolder(c, back, front, top, Hex("34363C"), Hex("111214")); break;
+            case "red": FlatFolder(c, back, front, top, Hex("FF5A69"), Hex("C21F30")); break;
+            case "purple": FlatFolder(c, back, front, top, Hex("AE6BFF"), Hex("6A1FD6")); break;
+            case "white": FlatFolder(c, back, front, top, Hex("FFFFFF"), Hex("D9DCE6")); break;
+            case "blurple-pink": FlatFolder(c, back, front, top, Hex("5865F2"), Hex("EB459E")); break;
+            case "midnight": FlatFolder(c, back, front, top, Hex("2A2D5A"), Hex("0E0F1F")); c.Over(Hex("7983FF"), frontEdge, 0.8); break;
+            default: throw new ArgumentException("unknown look: " + style);
+        }
+        return c.ToBitmap();
+    }
+    static void FlatFolder(Canvas c, double[] back, double[] front, double[] top, Color c1, Color c2)
+    {
+        double[] r = new double[S * S], g = new double[S * S], b = new double[S * S];
+        for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { double t = Cl((x + y - 60) / 360.0); int i = y * S + x; r[i] = (c1.R + (c2.R - c1.R) * t) / 255.0; g[i] = (c1.G + (c2.G - c1.G) * t) / 255.0; b[i] = (c1.B + (c2.B - c1.B) * t) / 255.0; }
+        c.OverRgb(r, g, b, back); c.Over(Color.Black, back, 0.28); c.OverRgb(r, g, b, front); c.Over(Color.White, Mul(front, top), 0.18);
+    }
+    static void NeonFolder(Canvas c, double[] back, double[] front, double[] all, double[] fe, double[] ae, Color neon)
+    {
+        c.Over(neon, Blur(all, 7), 0.5); c.Over(Hex("0B0910"), back, 1.0); c.Over(Hex("15111D"), front, 1.0);
+        c.Over(neon, Blur(Max(fe, ae), 2), 0.8); c.Over(Mix(neon, Color.White, 0.45), Max(fe, ae), 1.0);
+    }
+    static void AmpGradientFull(out double[] R, out double[] G, out double[] B)
+    {
+        R = new double[S * S]; G = new double[S * S]; B = new double[S * S]; double[,] st = { { 252, 160, 228 }, { 200, 160, 240 }, { 104, 212, 192 } };
+        for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { double t = Cl((x * 0.82 + y * 0.30 - 30) / 250.0); int k = t < 0.5 ? 0 : 1; double u = t < 0.5 ? t * 2 : (t - 0.5) * 2; int i = y * S + x;
+            R[i] = (st[k, 0] + (st[k + 1, 0] - st[k, 0]) * u) / 255.0; G[i] = (st[k, 1] + (st[k + 1, 1] - st[k, 1]) * u) / 255.0; B[i] = (st[k, 2] + (st[k + 1, 2] - st[k, 2]) * u) / 255.0; }
+    }
+    public static int BuildFolders(string dir)
+    {
+        Directory.CreateDirectory(dir); int n = 0;
+        foreach (string st in Styles) { using (Bitmap bm = RenderFolder(st)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); n++; } }
+        using (Bitmap y = RenderFolderWindows()) y.Save(Path.Combine(dir, "_source.png"), ImageFormat.Png);
+        return n;
+    }
+    static Bitmap RenderFolderWindows() { Canvas c = new Canvas(); double[] back = Max(RoundRect(22, 50, 212, 160, 16), RoundRect(22, 36, 92, 44, 13)), front = RoundRect(22, 84, 212, 134, 16); FlatFolder(c, back, front, TopLight(), Hex("FFD35C"), Hex("F0A92A")); return c.ToBitmap(); }
+
+    // ------------------------------------------------------------ This PC (monitor; the screen takes the look)
+    public static Bitmap RenderPC(string style)
+    {
+        double[] bezel = RoundRect(18, 30, 220, 156, 14), screen = RoundRect(28, 40, 200, 134, 7);
+        double[] stand = Max(RoundRect(114, 184, 28, 24, 3), RoundRect(74, 202, 108, 16, 8));
+        double[] body = Max(bezel, stand), top = TopLight(), scrEdge = Edge(screen, 2), bodyEdge = Edge(body, 2);
+        Canvas c = new Canvas();
+        Color frame = Hex("1C1C22"), frame2 = Hex("2A2A33");
+        bool light = style == "white";
+        if (light) { frame = Hex("E6E8EF"); frame2 = Hex("C9CCD6"); }
+        // glow behind for the neon-ish looks
+        if (style.StartsWith("ghost-neon")) c.Over(NeonOf(style), Blur(body, 8), 0.5);
+        if (style == "ghost-phantom") c.Over(Hex("B05CFF"), Blur(body, 6), 0.5);
+        if (style == "gradient") { double[] r0, g0, b0; AmpGradientFull(out r0, out g0, out b0); c.OverRgb(r0, g0, b0, Scale(Blur(body, 8), 0.45)); }
+        c.Over(frame2, stand, 1.0); c.Over(frame, bezel, 1.0);
+        switch (style)
+        {
+            case "ghost-neon-purple": case "ghost-neon-red": case "ghost-neon-violet":
+                { Color n = NeonOf(style); c.Over(Hex("0B0910"), screen, 1.0); c.Over(n, Mul(Blur(screen, 10), screen), 0.35); c.Over(Mix(n, Color.White, 0.45), Max(scrEdge, bodyEdge), 1.0); break; }
+            case "ghost-phantom": c.Over(Hex("09080C"), screen, 1.0); c.Over(Hex("C88CFF"), Max(scrEdge, bodyEdge), 1.0); break;
+            case "ghost-minimal": c.Over(Hex("0A0A0C"), screen, 1.0); c.Over(Color.White, Max(scrEdge, bodyEdge), 1.0); break;
+            case "galaxy": { double[] r, g, b; Nebula(4242, out r, out g, out b); c.OverRgb(r, g, b, screen); c.Over(Hex("E9DDFF"), scrEdge, 0.5); break; }
+            case "gradient": case "gradient-solid":
+                { double[] r, g, b; AmpGradientFull(out r, out g, out b); c.OverRgb(r, g, b, screen); c.Over(Color.White, Mul(screen, top), 0.22);
+                  if (style == "gradient") c.OverRgb(r, g, b, bodyEdge); break; }
+            case "black": ScreenFill(c, screen, top, Hex("34363C"), Hex("111214")); break;
+            case "red": ScreenFill(c, screen, top, Hex("FF5A69"), Hex("C21F30")); break;
+            case "purple": ScreenFill(c, screen, top, Hex("AE6BFF"), Hex("6A1FD6")); break;
+            case "white": ScreenFill(c, screen, top, Hex("8E98FF"), Hex("5865F2")); break;
+            case "blurple-pink": ScreenFill(c, screen, top, Hex("5865F2"), Hex("EB459E")); break;
+            case "midnight": ScreenFill(c, screen, top, Hex("2A2D5A"), Hex("0E0F1F")); c.Over(Hex("7983FF"), scrEdge, 0.8); break;
+            default: throw new ArgumentException("unknown look: " + style);
+        }
+        c.Over(Color.White, Mul(Mul(screen, top), Glare()), light ? 0.10 : 0.07);   // faint glass shine
+        return c.ToBitmap();
+    }
+    static Color NeonOf(string st) { return st == "ghost-neon-red" ? Hex("FF2E4D") : (st == "ghost-neon-violet" ? Hex("8F5BFF") : Hex("B44CFF")); }
+    static double[] Glare() { double[] o = new double[S * S]; for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) o[y * S + x] = (x + y * 1.4 < 200) ? 1 : 0; return Blur(o, 2); }
+    static void ScreenFill(Canvas c, double[] scr, double[] top, Color c1, Color c2)
+    {
+        double[] r = new double[S * S], g = new double[S * S], b = new double[S * S];
+        for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { double t = Cl((x + y - 60) / 340.0); int i = y * S + x; r[i] = (c1.R + (c2.R - c1.R) * t) / 255.0; g[i] = (c1.G + (c2.G - c1.G) * t) / 255.0; b[i] = (c1.B + (c2.B - c1.B) * t) / 255.0; }
+        c.OverRgb(r, g, b, scr); c.Over(Color.White, Mul(scr, top), 0.12);
+    }
+    public static int BuildPC(string dir)
+    {
+        Directory.CreateDirectory(dir); int n = 0;
+        foreach (string st in Styles) { using (Bitmap bm = RenderPC(st)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); n++; } }
+        Canvas c = new Canvas(); double[] bezel = RoundRect(18, 30, 220, 156, 14), screen = RoundRect(28, 40, 200, 134, 7), stand = Max(RoundRect(114, 184, 28, 24, 3), RoundRect(74, 202, 108, 16, 8));
+        c.Over(Hex("3A3F4A"), stand, 1); c.Over(Hex("2B2F38"), bezel, 1); ScreenFill(c, screen, TopLight(), Hex("4FC3F7"), Hex("1E88E5"));
+        using (Bitmap y = c.ToBitmap()) y.Save(Path.Combine(dir, "_source.png"), ImageFormat.Png);
+        return n;
     }
 
     // ------------------------------------------------------------ nebula (domain-warped fBm + stars)
@@ -348,10 +536,11 @@ public static class IconKit
     }
 
     // build every look for one app into dir\<style>.ico/.png; returns number made
-    public static int BuildAll(string iconSource, string dir)
+    public static int BuildAll(string iconSource, string dir) { return BuildAll(iconSource, dir, "light"); }
+    public static int BuildAll(string iconSource, string dir, string mode)
     {
         Bitmap src = Extract(iconSource); if (src == null) return 0;
-        double[] logo = LogoMask(src); Directory.CreateDirectory(dir); int n = 0;
+        double[] logo = LogoMask(src, mode); Directory.CreateDirectory(dir); int n = 0;
         src.Save(Path.Combine(dir, "_source.png"), ImageFormat.Png);
         foreach (string st in Styles) { using (Bitmap bm = Render(logo, st)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); n++; } }
         return n;

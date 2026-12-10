@@ -21,8 +21,8 @@ Click Yes when Windows asks for permission. A menu opens:
 
   4  Restore from the OLDER backup - only if the newest one went wrong.
 
-  7  Change app icons - Discord, Steam, Epic, Battle.net, Ubisoft, EA,
-       GOG, Riot, Rockstar: pick one look for all of them or a
+  7  Change icons - Discord, Steam, Epic, Battle.net, Xbox, NVIDIA, AMP,
+       Brave, ShareX and more, plus Folders and This PC: one look for all or a
        different look per app. Kept after the apps update.
 
   U  Update GHOST SETUP from GitHub - gets the newest scripts.

@@ -22,15 +22,83 @@ function Get-BackupInfo([string]$Name) {
     [pscustomobject]@{ When = $when; Pc = $m.Computer; Gpu = $m.NvidiaGpu }
 }
 
+# ------------------------------------------------------------------ logo
+# Glowing ghost + GHOST in a purple-to-pink gradient. The first time the menu opens a beam of light sweeps across it.
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
+$script:VT = $false
+try {
+    if (-not ('Ghost.Con' -as [type])) {
+        Add-Type -Namespace Ghost -Name Con -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int h);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out int m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, int m);
+'@
+    }
+    $hOut = [Ghost.Con]::GetStdHandle(-11); $mode = 0
+    if ([Ghost.Con]::GetConsoleMode($hOut, [ref]$mode)) { $script:VT = [Ghost.Con]::SetConsoleMode($hOut, ($mode -bor 4)) }   # 4 = colour escape codes on
+} catch {}
+
+$script:Logo = @(
+    '     ▄▄██████▄▄      ██████╗ ██╗  ██╗ ██████╗ ███████╗████████╗'
+    '   ▄████████████▄   ██╔════╝ ██║  ██║██╔═══██╗██╔════╝╚══██╔══╝'
+    '   ███  ████  ███   ██║  ███╗███████║██║   ██║███████╗   ██║   '
+    '   ██████████████   ██║   ██║██╔══██║██║   ██║╚════██║   ██║   '
+    '   ██████████████   ╚██████╔╝██║  ██║╚██████╔╝███████║   ██║   '
+    '   █▀ ▀██▀▀██▀ ▀█    ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚══════╝   ╚═╝   '
+)
+$script:LogoSub = '                      S  P  E  C  T  R  E   //   S E T U P'
+$script:Shone = $false
+
+function Get-LogoLine([int]$row, [double]$beam) {
+    $e = [char]27; $line = $script:Logo[$row]; $sb = New-Object Text.StringBuilder
+    for ($x = 0; $x -lt $line.Length; $x++) {
+        $ch = $line[$x]
+        if ($ch -eq ' ') { [void]$sb.Append(' '); continue }
+        if ($x -lt 19) {                       # the ghost: pale violet, brighter at the top
+            $k = $row / 5.0; $r = 240 - 40 * $k; $g = 228 - 70 * $k; $b = 255
+        } else {                               # GHOST: purple -> magenta -> pink
+            $t = ($x - 20) / 42.0; if ($t -lt 0) { $t = 0 }; if ($t -gt 1) { $t = 1 }
+            if ($t -lt 0.5) { $k = $t * 2; $r = 125 + 95 * $k; $g = 70 - 15 * $k; $b = 255 }
+            else { $k = ($t - 0.5) * 2; $r = 220 + 35 * $k; $g = 55 + 50 * $k; $b = 255 - 55 * $k }
+            if ('╔╗╚╝═║'.IndexOf($ch) -ge 0) { $r *= 0.30; $g *= 0.28; $b *= 0.42 }   # shadow edge, gives depth
+        }
+        if ($beam -gt -100) {                  # the sweep of light (slanted)
+            $d = ($x - $row * 2) - $beam; $s = [math]::Exp(-($d * $d) / 26.0) * 0.95
+            $r += (255 - $r) * $s; $g += (255 - $g) * $s; $b += (255 - $b) * $s
+        }
+        [void]$sb.Append("$e[38;2;$([int]$r);$([int]$g);$([int]$b)m$ch")
+    }
+    [void]$sb.Append("$e[40m$e[37m"); "$e[40m" + $sb.ToString()
+}
+
+function Show-Logo {
+    if (-not $script:VT) {   # old console without colour codes: plain version
+        foreach ($l in $script:Logo) { Write-Host $l -ForegroundColor Magenta }
+        Write-Host $script:LogoSub -ForegroundColor DarkGray; return
+    }
+    $top = [Console]::CursorTop
+    if (-not $script:Shone) {
+        $script:Shone = $true
+        try { [Console]::CursorVisible = $false } catch {}
+        for ($beam = -14; $beam -le 80; $beam += 5) {
+            [Console]::SetCursorPosition(0, $top)
+            for ($r = 0; $r -lt $script:Logo.Count; $r++) { [Console]::WriteLine((Get-LogoLine $r $beam)) }
+            Start-Sleep -Milliseconds 16
+        }
+        try { [Console]::CursorVisible = $true } catch {}
+        [Console]::SetCursorPosition(0, $top)
+    }
+    for ($r = 0; $r -lt $script:Logo.Count; $r++) { [Console]::WriteLine((Get-LogoLine $r -1000)) }
+    $e = [char]27
+    [Console]::WriteLine("$e[40m$e[38;2;150;120;200m$($script:LogoSub)$e[40m$e[37m")
+}
+
 function Show-Header {
+    if ($script:VT) { [Console]::Write("$([char]27)[40m$([char]27)[37m") }   # black, never the default blue
+    try { $host.UI.RawUI.BackgroundColor = 'Black' } catch {}
     Clear-Host
     Write-Host ''
-    Write-Host '     ______ __  __ ____  _____ ______' -ForegroundColor Magenta
-    Write-Host '    / ____// / / // __ \/ ___//_  __/' -ForegroundColor Magenta
-    Write-Host '   / / __ / /_/ // / / /\__ \  / /' -ForegroundColor Magenta
-    Write-Host '  / /_/ // __  // /_/ /___/ / / /' -ForegroundColor Magenta
-    Write-Host '  \____//_/ /_/ \____//____/ /_/' -ForegroundColor Magenta
-    Write-Host '      S  P  E  C  T  R  E   //   S E T U P' -ForegroundColor DarkGray
+    Show-Logo
     Write-Host ''
     $cur = Get-BackupInfo 'Backup'
     $old = Get-BackupInfo 'Backup_previous'

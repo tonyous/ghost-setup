@@ -1131,6 +1131,27 @@ if ($Mf.EndTaskHotkey) {
         } else { Add-Result 'FAIL' 'End Task' 'Could not build GhostEndTask.exe'; Add-Manual 'End Task' 'Right-click Task Manager > End task until fixed' }
     }
 }
+# Ghost Toolbox tray: minimizing Ghost Toolbox sends it to the tray by the clock (click the icon to bring it back)
+if (Test-Path 'C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE') {
+    $ttExe = 'C:\GHOST Tools\GhostToolboxTray.exe'
+    if (Test-Live 'Toolbox Tray' 'minimize Ghost Toolbox to the tray') {
+        New-Item -ItemType Directory -Force 'C:\GHOST Tools' | Out-Null
+        Stop-ScheduledTask 'GHOST Toolbox Tray' -ErrorAction SilentlyContinue; Get-Process GhostToolboxTray -ErrorAction SilentlyContinue | Stop-Process -Force
+        $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+        & $csc /nologo /target:winexe /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:$ttExe (Join-Path $PSScriptRoot 'Tools\GhostToolboxTray.cs') | Out-Null
+        if (Test-Path $ttExe) {
+            # as admin, like Ghost Toolbox itself (a normal program can't hide an admin window)
+            $act = New-ScheduledTaskAction -Execute $ttExe -WorkingDirectory 'C:\GHOST Tools'
+            $trg = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+            $pr = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+            $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+            Register-ScheduledTask -TaskName 'GHOST Toolbox Tray' -Action $act -Trigger $trg -Principal $pr -Settings $set -Description 'Minimizing Ghost Toolbox sends it to the tray' -Force | Out-Null
+            Start-ScheduledTask 'GHOST Toolbox Tray'; Start-Sleep -Seconds 2
+            if (Get-Process GhostToolboxTray -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Toolbox Tray' 'Minimizing Ghost Toolbox now sends it to the tray - running + starts with Windows' }
+            else { Add-Result 'WARN' 'Toolbox Tray' 'Installed but not running yet - it starts at next sign-in' }
+        } else { Add-Result 'FAIL' 'Toolbox Tray' 'Could not build GhostToolboxTray.exe' }
+    }
+}
 [void](Copy-Verified (Join-Path $BackupDir 'Ghost\Desktop-GHOST') "$env:USERPROFILE\Desktop\GHOST" 'Ghost' 'GHOST desktop folder')
 if (Test-Path (Join-Path $BackupDir 'Desktop\enable-loudness-equalisation-main')) {
     [void](Copy-Verified (Join-Path $BackupDir 'Desktop\enable-loudness-equalisation-main') "$env:USERPROFILE\Desktop\enable-loudness-equalisation-main" 'Desktop' 'Loudness equalisation tool')

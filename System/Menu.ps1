@@ -11,6 +11,30 @@ if (-not $isAdmin) {
 
 $Sys = $PSScriptRoot
 $host.UI.RawUI.WindowTitle = 'GHOST SPECTRE // SETUP'
+# The window wears the PowerShell look chosen in "Change app icons" (taskbar + title bar)
+function Set-MenuIcon {
+    try {
+        $cf = 'C:\Tools\GhostIcons\choices.json'; if (-not (Test-Path $cf)) { return }
+        $look = (Get-Content $cf -Raw | ConvertFrom-Json).powershell
+        if (-not $look -or $look -eq 'original') { return }
+        $ico = "C:\Tools\GhostIcons\powershell\$look.ico"; if (-not (Test-Path $ico)) { return }
+        if (-not ('GhostWinIcon' -as [type])) { Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class GhostWinIcon {
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadImage(IntPtr h, string name, uint type, int cx, int cy, uint load);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    public static void Set(string ico) {
+        IntPtr w = GetConsoleWindow(); if (w == IntPtr.Zero) return;
+        IntPtr big = LoadImage(IntPtr.Zero, ico, 1, 32, 32, 0x10), small = LoadImage(IntPtr.Zero, ico, 1, 16, 16, 0x10);
+        if (big != IntPtr.Zero) SendMessage(w, 0x80, (IntPtr)1, big); if (small != IntPtr.Zero) SendMessage(w, 0x80, IntPtr.Zero, small);
+    }
+}
+'@ }
+        [GhostWinIcon]::Set($ico)
+    } catch {}
+}
+Set-MenuIcon
 try { $host.UI.RawUI.BackgroundColor = 'Black'; Clear-Host } catch {}
 
 function Get-BackupInfo([string]$Name) {
@@ -200,7 +224,7 @@ while ($true) {
             catch { Clear-Host; Get-Content $guide | Out-Host -Paging; Wait-Menu }   # no text editor installed: show it here
         }
         '6' { New-Item -ItemType Directory -Force (Join-Path $Sys 'Logs') | Out-Null; Start-Process explorer.exe (Join-Path $Sys 'Logs') }
-        '7' { & (Join-Path $Sys 'Tools\App-Icons.ps1') -Pick; Wait-Menu }
+        '7' { & (Join-Path $Sys 'Tools\App-Icons.ps1') -Pick; Set-MenuIcon; Wait-Menu }
         'U' {
             $r = @(& (Join-Path $Sys 'Update.ps1'))[-1]
             if ($r -eq 'updated') {   # reopen the menu so the new version is the one running

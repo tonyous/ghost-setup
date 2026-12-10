@@ -14,7 +14,7 @@ $Task    = 'GHOST app icons'
 $pf86 = ${env:ProgramFiles(x86)}; $pf = $env:ProgramFiles; $la = $env:LOCALAPPDATA
 
 # Id, Name, Icon (source candidates; a scriptblock is run to find it), Match (shortcut target patterns),
-# Mode (how the logo is lifted out of the icon: light / alpha / shape), Kind (app / folders / thispc)
+# Mode (how the logo is lifted out of the icon: light / alpha / shape), Kind (app / folders / thispc / recyclebin)
 $Xbox = { $p = Get-AppxPackage Microsoft.GamingApp -ErrorAction SilentlyContinue; if ($p) { Join-Path $p.InstallLocation 'Assets\Xbox_AppList.targetsize-256_altform-unplated.png' } }
 $Apps = @(
     @{ Id = 'discord';     Name = 'Discord';         Icon = @("$la\Discord\app.ico");                                                                   Match = @("$la\Discord\*") }
@@ -41,11 +41,15 @@ $Apps = @(
     @{ Id = 'gog';         Name = 'GOG Galaxy';      Icon = @("$pf86\GOG Galaxy\GalaxyClient.exe", "$pf\GOG Galaxy\GalaxyClient.exe");                Match = @('*\GOG Galaxy\GalaxyClient.exe') }
     @{ Id = 'riot';        Name = 'Riot Client';     Icon = @('C:\Riot Games\Riot Client\RiotClientServices.exe');                                     Match = @('*\Riot Client\RiotClientServices.exe') }
     @{ Id = 'rockstar';    Name = 'Rockstar Games';  Icon = @("$pf\Rockstar Games\Launcher\Launcher.exe", "$pf\Rockstar Games\Launcher\LauncherPatcher.exe"); Match = @('*\Rockstar Games\Launcher\*') }
+    # NoArgs: only plain PowerShell shortcuts - ones that run a script or tool (Visual Studio's) keep their own icon
+    @{ Id = 'powershell';  Name = 'PowerShell';      Icon = @("$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe");                       Match = @('*\WindowsPowerShell\v1.0\powershell.exe', '*\PowerShell\7\pwsh.exe'); NoArgs = $true }
     @{ Id = 'folders';     Name = 'Folders';         Kind = 'folders' }
     @{ Id = 'thispc';      Name = 'This PC';         Kind = 'thispc' }
+    @{ Id = 'recyclebin';  Name = 'Recycle Bin';     Kind = 'recyclebin' }
 )
 $ShellIcons = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons'           # 3 = folder, 4 = open folder
 $PcIconKey  = 'HKCU:\Software\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\DefaultIcon'
+$BinIconKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon'   # (default) / empty / full
 
 function Say([string]$t, [string]$c = 'Gray') { if (-not $Quiet) { Write-Host "    $t" -ForegroundColor $c } }
 function Get-Kind($app) { if ($app.Kind) { $app.Kind } else { 'app' } }
@@ -79,6 +83,7 @@ function Build-App($app) {
     switch (Get-Kind $app) {
         'folders' { [void][IconKit]::BuildFolders($dir) }
         'thispc'  { [void][IconKit]::BuildPC($dir) }
+        'recyclebin' { [void][IconKit]::BuildBin($dir) }
         default {
             $logoSrc = $src
             if ($app.Logo -eq 'ghost') { $g = Join-Path $Root 'extras\discord\ghost-spectre.png'; if (Test-Path $g) { $logoSrc = $g } }   # Ghost Toolbox wears the Ghost Spectre ghost
@@ -108,6 +113,7 @@ function Get-AppLinks($app) {
               [Environment]::GetFolderPath('CommonPrograms'), (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'))
     foreach ($f in (Get-ChildItem $dirs -Recurse -Filter *.lnk -ErrorAction SilentlyContinue)) {
         $s = $sh.CreateShortcut($f.FullName); $full = "$($s.TargetPath) $($s.Arguments)"
+        if ($app.NoArgs -and $s.Arguments.Trim()) { continue }
         foreach ($m in $app.Match) { if ($s.TargetPath -like $m -or $full -like $m) { [pscustomobject]@{ Path = $f.FullName; Link = $s }; break } }
     }
 }
@@ -184,6 +190,31 @@ function Set-AppIcon($app, [string]$look) {
             $now = (Get-ItemProperty $PcIconKey -ErrorAction SilentlyContinue).'(default)'
             if ($now -eq $want) { return 0 }
             if ($want) { New-Item $PcIconKey -Force | Out-Null; Set-Item $PcIconKey -Value $want } else { Remove-Item $PcIconKey -Force -ErrorAction SilentlyContinue }
+            $script:NeedExplorer = $true; return 1
+        }
+        'recyclebin' {   # empty and full bin; the values Windows had are saved first and put back on 'original'
+            $keep = Join-Path $Root 'recyclebin\original.json'
+            $cur = Get-ItemProperty $BinIconKey -ErrorAction SilentlyContinue
+            if ($look -eq 'original') {
+                if (-not (Test-Path $keep)) { return 0 }
+                $o = Get-Content $keep -Raw | ConvertFrom-Json
+                foreach ($v in 'empty', 'full') { if ($o.$v) { Set-ItemProperty $BinIconKey $v $o.$v } }
+                if ($o.def) { Set-Item $BinIconKey -Value $o.def }
+                Remove-Item $keep -Force; $script:NeedExplorer = $true; return 1
+            }
+            $full = Join-Path (Join-Path $Root $app.Id) "$look-full.ico"
+            if ($cur.empty -eq "$ico,0" -and $cur.full -eq "$full,0") { return 0 }
+            if (-not (Test-Path $keep)) {
+                $res = '%SystemRoot%\System32\imageres.dll'
+                $o = @{ def   = if ($cur.'(default)' -and $cur.'(default)' -notlike '*GhostIcons*') { $cur.'(default)' } else { "$res,-55" }
+                        empty = if ($cur.empty -and $cur.empty -notlike '*GhostIcons*') { $cur.empty } else { "$res,-55" }
+                        full  = if ($cur.full -and $cur.full -notlike '*GhostIcons*') { $cur.full } else { "$res,-54" } }
+                $o | ConvertTo-Json | Set-Content $keep -Encoding UTF8
+            }
+            if (-not (Test-Path $BinIconKey)) { New-Item $BinIconKey -Force | Out-Null }
+            $isEmpty = (-not $cur.'(default)') -or ($cur.'(default)' -eq $cur.empty)
+            Set-ItemProperty $BinIconKey empty "$ico,0"; Set-ItemProperty $BinIconKey full "$full,0"
+            Set-Item $BinIconKey -Value $(if ($isEmpty) { "$ico,0" } else { "$full,0" })
             $script:NeedExplorer = $true; return 1
         }
     }

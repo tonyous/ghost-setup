@@ -459,6 +459,18 @@ public static class IconKit
         for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { double t = Cl((x + y - 60) / 340.0); int i = y * S + x; r[i] = (c1.R + (c2.R - c1.R) * t) / 255.0; g[i] = (c1.G + (c2.G - c1.G) * t) / 255.0; b[i] = (c1.B + (c2.B - c1.B) * t) / 255.0; }
         c.OverRgb(r, g, b, scr); c.Over(Color.White, Mul(scr, top), 0.12);
     }
+    public static int BuildBin(string dir)
+    {
+        Directory.CreateDirectory(dir); int n = 0; string res = Environment.ExpandEnvironmentVariables(@"%SystemRoot%\System32\imageres.dll");
+        Bitmap empty = Extract(res, -55), full = Extract(res, -54); if (empty == null || full == null) return 0;
+        foreach (string st in Styles)
+        {
+            using (Bitmap bm = Recolor(empty, st, true, true)) { SaveIco(bm, Path.Combine(dir, st + ".ico")); bm.Save(Path.Combine(dir, st + ".png"), ImageFormat.Png); }
+            using (Bitmap bm = Recolor(full, st, true, true)) { SaveIco(bm, Path.Combine(dir, st + "-full.ico")); }
+            n++;
+        }
+        empty.Save(Path.Combine(dir, "_source.png"), ImageFormat.Png); return n;
+    }
     public static int BuildPC(string dir)
     {
         Directory.CreateDirectory(dir); int n = 0;
@@ -486,7 +498,9 @@ public static class IconKit
     static double Lum(double r, double g, double b) { return 0.30 * r + 0.59 * g + 0.11 * b; }
 
     public static Bitmap Recolor(Bitmap src, string style) { return Recolor(src, style, false); }
-    public static Bitmap Recolor(Bitmap src, string style, bool screenOnly)
+    public static Bitmap Recolor(Bitmap src, string style, bool screenOnly) { return Recolor(src, style, screenOnly, false); }
+    // keepDetails: everything except the blue part stays exactly as it was (Recycle Bin: only the recycle arrows change)
+    public static Bitmap Recolor(Bitmap src, string style, bool screenOnly, bool keepDetails)
     {
         double[] R, G, B; double[] A = ReadArgb(src, out R, out G, out B);
         int n = S * S; double[] sat = new double[n], L = new double[n], hue = new double[n];
@@ -553,6 +567,12 @@ public static class IconKit
                 }
             }
             if (style == "black" && logoBody) { cr = 0.30; cg = 0.31; cb = 0.34; }
+            if (keepDetails)
+            {
+                dr = R[i]; dg = G[i]; db = B[i];
+                if (style == "ghost-minimal") { cr = cg = cb = 0.22; }                                        // light glass: dark arrows
+                if (style == "white") Grad2(Hex("8E98FF"), Hex("5865F2"), tx, ty, out cr, out cg, out cb);   // same as This PC's screen
+            }
             if (style == "midnight" && logoBody) Grad2(Hex("8C95FF"), Hex("4E57C8"), tx, ty, out cr, out cg, out cb);
             if (style == "galaxy" && logoBody) { cr = Cl(0.25 + cr * 1.5); cg = Cl(0.18 + cg * 1.5); cb = Cl(0.35 + cb * 1.4); }
             double f = L[i] / Lref; double br, bg2, bb;

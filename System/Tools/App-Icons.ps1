@@ -43,6 +43,8 @@ $Apps = @(
     @{ Id = 'rockstar';    Name = 'Rockstar Games';  Icon = @("$pf\Rockstar Games\Launcher\Launcher.exe", "$pf\Rockstar Games\Launcher\LauncherPatcher.exe"); Match = @('*\Rockstar Games\Launcher\*') }
     # NoArgs: only plain PowerShell shortcuts - ones that run a script or tool (Visual Studio's) keep their own icon
     @{ Id = 'powershell';  Name = 'PowerShell';      Icon = @("$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe");                       Match = @('*\WindowsPowerShell\v1.0\powershell.exe', '*\PowerShell\7\pwsh.exe'); NoArgs = $true }
+    # File Explorer's pins have no program path, so they are found by name; Original = the icon Windows gives them
+    @{ Id = 'explorer';    Name = 'File Explorer';   Icon = @("$env:WINDIR\explorer.exe"); LinkName = @('File Explorer.lnk'); Original = '%windir%\explorer.exe,0' }
     @{ Id = 'folders';     Name = 'Folders';         Kind = 'folders' }
     @{ Id = 'thispc';      Name = 'This PC';         Kind = 'thispc' }
     @{ Id = 'recyclebin';  Name = 'Recycle Bin';     Kind = 'recyclebin' }
@@ -107,17 +109,18 @@ function Read-Choices { $h = @{}; if (Test-Path $Choices) { (Get-Content $Choice
 function Save-Choices($h) { ($h | ConvertTo-Json) | Set-Content $Choices -Encoding UTF8 }
 
 function Get-AppLinks($app) {
-    if (-not $app.Match) { return }
+    if (-not $app.Match -and -not $app.LinkName) { return }
     $sh = New-Object -ComObject WScript.Shell
     $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
               [Environment]::GetFolderPath('CommonPrograms'), (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'))
     foreach ($f in (Get-ChildItem $dirs -Recurse -Filter *.lnk -ErrorAction SilentlyContinue)) {
         $s = $sh.CreateShortcut($f.FullName); $full = "$($s.TargetPath) $($s.Arguments)"
+        if ($app.LinkName) { if ($app.LinkName -contains $f.Name) { [pscustomobject]@{ Path = $f.FullName; Link = $s } }; continue }
         if ($app.NoArgs -and $s.Arguments.Trim()) { continue }
         foreach ($m in $app.Match) { if ($s.TargetPath -like $m -or $full -like $m) { [pscustomobject]@{ Path = $f.FullName; Link = $s }; break } }
     }
 }
-function Get-OriginalIcon($app) { $src = Get-IconSource $app; if ($src -like '*.ico') { "$src,0" } else { ",0" } }   # ",0" = the program's own icon
+function Get-OriginalIcon($app) { if ($app.Original) { return $app.Original }; $src = Get-IconSource $app; if ($src -like '*.ico') { "$src,0" } else { ",0" } }   # ",0" = the program's own icon
 function Restart-Explorer { Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 800; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe } }
 $script:NeedExplorer = $false
 

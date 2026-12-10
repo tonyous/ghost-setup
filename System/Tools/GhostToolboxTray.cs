@@ -21,6 +21,9 @@ static class GhostToolboxTray {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string s);
     delegate bool EnumProc(IntPtr h, IntPtr l);
+    delegate void WinEventProc(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint thread, uint flags);
+    static WinEventProc onMinimize;   // kept alive for the hook
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
 
     const int SW_HIDE = 0, SW_RESTORE = 9;
@@ -97,19 +100,27 @@ static class GhostToolboxTray {
         tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Restore(); };
 
         int promoteTicks = 0;
-        var timer = new System.Windows.Forms.Timer { Interval = 250 };
+        Action<IntPtr> toTray = h => {
+            if (IsWindowVisible(h)) ShowWindow(h, SW_HIDE); hidden = h;
+            tray.Icon = PickIcon(); tray.Visible = true; promoteTicks = 2;
+        };
+        // react the moment any window minimizes (no constant checking); only Ghost Toolbox's main window is touched
+        onMinimize = (hook, ev, h, obj, child, thread, time) => {
+            if (obj != 0 || hidden != IntPtr.Zero) return;
+            IntPtr main = FindMain(true);
+            if (main != IntPtr.Zero && main == h) toTray(h);
+        };
+        SetWinEventHook(0x0016, 0x0016, IntPtr.Zero, onMinimize, 0, 0, 0x0002 | 0x0001);   // EVENT_SYSTEM_MINIMIZESTART, out of context, skip own
+        // slow check: closed / brought back while in the tray, and a window already in the tray when this starts
+        var timer = new System.Windows.Forms.Timer { Interval = 2000 };
         timer.Tick += (s, e) => {
             if (hidden != IntPtr.Zero) {
-                // closed while in the tray, or brought back by Ghost Toolbox itself
                 if (!IsWindow(hidden) || (IsWindowVisible(hidden) && !IsIconic(hidden))) { hidden = IntPtr.Zero; tray.Visible = false; }
                 else if (promoteTicks > 0 && --promoteTicks == 0) Promote();
                 return;
             }
-            IntPtr h = FindMain(false);   // also a window already sent to the tray (helper restarted)
-            if (h != IntPtr.Zero && IsIconic(h)) {
-                if (IsWindowVisible(h)) ShowWindow(h, SW_HIDE); hidden = h;
-                tray.Icon = PickIcon(); tray.Visible = true; promoteTicks = 8;
-            }
+            IntPtr m = FindMain(false);
+            if (m != IntPtr.Zero && IsIconic(m)) toTray(m);   // minimized before the hook saw it (e.g. Ghost Toolbox starts minimized)
         };
         timer.Start();
         Application.Run();

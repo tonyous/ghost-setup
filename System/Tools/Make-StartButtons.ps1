@@ -1,6 +1,6 @@
-Add-Type -AssemblyName System.Drawing
-$dir = 'C:\Users\ADMIN\AppData\Local\StartAllBack\Orbs'
-$sp  = 'C:\Users\ADMIN\AppData\Local\Temp\claude\s\219826575239\scratchpad'
+﻿Add-Type -AssemblyName System.Drawing
+$dir = Join-Path $env:LOCALAPPDATA 'StartAllBack\Orbs'
+$sp  = $env:TEMP   # preview sheet goes here
 $S = 4; $SZ = 128; $BIG = $SZ * $S
 $PF = [Drawing.Imaging.PixelFormat]::Format32bppArgb
 

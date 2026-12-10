@@ -1,7 +1,7 @@
 ﻿param(
     [string]$SrcIco = "$env:LOCALAPPDATA\Discord\app.ico",
     [string]$GhostOrb = "$env:LOCALAPPDATA\StartAllBack\Orbs\ghost-minimal.png",
-    [string[]]$OutDirs = @('C:\Tools\GhostIcons\Discord', 'E:\GHOST-SETUP\System\Tools\DiscordIcons')
+    [string[]]$OutDirs = @('C:\Tools\GhostIcons\Discord', (Join-Path $PSScriptRoot 'DiscordIcons'))
 )
 # Two extra Discord icons: 'galaxy' (logo on a nebula) and 'ghost-spectre' (the Ghost Spectre ghost, re-traced sharp)
 Add-Type -AssemblyName System.Drawing
@@ -176,5 +176,5 @@ foreach ($d in $OutDirs) { New-Item -ItemType Directory -Force $d | Out-Null
 # side-by-side check at 256 and 32
 $chk = New-Object Drawing.Bitmap 700, 280; $g = Get-G $chk; $g.Clear((C '1E1F22'))
 $g.DrawImage($gal, 10, 10, 256, 256); $g.DrawImage($gs, 290, 10, 256, 256); $g.DrawImage($gal, 580, 40, 48, 48); $g.DrawImage($gs, 580, 110, 48, 48); $g.DrawImage($gal, 640, 50, 32, 32); $g.DrawImage($gs, 640, 120, 32, 32)
-$g.Dispose(); $chk.Save('C:\Users\ADMIN\AppData\Local\Temp\claude\s\219826575239\scratchpad\discord-icons\extra-check.png')
+$g.Dispose(); $chk.Save((Join-Path $env:TEMP 'ghost-extra-check.png'))
 'done'

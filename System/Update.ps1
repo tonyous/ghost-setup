@@ -48,14 +48,38 @@ Expand-Archive $zip (Join-Path $tmp 'x') -Force
 $src = Get-ChildItem (Join-Path $tmp 'x') -Directory | Select-Object -First 1
 if (-not $src -or -not (Test-Path (Join-Path $src.FullName 'System\Menu.ps1'))) { Write-Host '    The download does not look like GHOST SETUP - nothing was changed.' -ForegroundColor Red; Remove-Item $tmp -Recurse -Force; return }
 
+# check the new version before touching anything: every script must parse, every C# tool must compile
+Write-Host '    Checking the new version...' -ForegroundColor Cyan
+$bad = @()
+foreach ($ps in Get-ChildItem $src.FullName -Recurse -Include *.ps1) {
+    $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($ps.FullName, [ref]$null, [ref]$e)
+    if ($e.Count) { $bad += "$($ps.Name): $($e[0].Message) (line $($e[0].Extent.StartLineNumber))" }
+}
+$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (Test-Path $csc) {
+    foreach ($cs in Get-ChildItem (Join-Path $src.FullName 'System\Tools') -Filter *.cs -ErrorAction SilentlyContinue) {
+        $out = Join-Path $tmp "$($cs.BaseName).dll"
+        $msg = & $csc /nologo /target:library /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$out" $cs.FullName 2>&1
+        if ($LASTEXITCODE -ne 0) { $bad += "$($cs.Name): $((@($msg) | Where-Object { $_ -match 'error' } | Select-Object -First 1))" }
+    }
+}
+if ($bad) {
+    Write-Host '    The new version has errors, so it was NOT installed - you keep the version you have:' -ForegroundColor Red
+    $bad | Select-Object -First 5 | ForEach-Object { Write-Host "      $_" -ForegroundColor DarkGray }
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue; return
+}
+
 # keep a copy of the current scripts in case the new ones misbehave
 $keep = Join-Path $Sys 'Logs\before-update'
-robocopy $Top $keep /E /XD (Join-Path $Sys 'Backup') (Join-Path $Sys 'Backup_previous') (Join-Path $Sys 'Logs') /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy $Top $keep /MIR /XD (Join-Path $Sys 'Backup') (Join-Path $Sys 'Backup_previous') (Join-Path $Sys 'Logs') (Join-Path $Top '.git') /NFL /NDL /NJH /NJS /NP | Out-Null
 # copy the new scripts in; backups and logs are excluded both ways
 robocopy $src.FullName $Top /E /XD Backup Backup_previous Logs .git .github /XF update-installed.txt .gitignore /NFL /NDL /NJH /NJS /NP | Out-Null
 $rc = $LASTEXITCODE
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-if ($rc -ge 8) { Write-Host "    Copy failed (robocopy $rc). Your old scripts are in System\Logs\before-update." -ForegroundColor Red; return }
+if ($rc -ge 8) {   # half-copied: put the old version straight back
+    robocopy $keep $Top /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    Write-Host "    Copy failed (robocopy $rc) - your previous version was put back, nothing changed." -ForegroundColor Red; return
+}
 
 Set-Content $Ver $newSha -Encoding ascii
 # the app icon kit also runs from C:\Tools\GhostIcons - refresh it there too

@@ -24,6 +24,9 @@ $Apps = @(
     @{ Id = 'xbox';        Name = 'Xbox';            Icon = @($Xbox);                                                                                   Match = @('*explorer.exe shell:AppsFolder\Microsoft.GamingApp_*'); Desktop = 'Xbox' }
     @{ Id = 'nvidia';      Name = 'NVIDIA App';      Icon = @("$pf\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe");                                 Match = @('*\NVIDIA App\CEF\NVIDIA App.exe') }
     @{ Id = 'amp';         Name = 'AMP';             Icon = @("$la\AMP\amp.exe");                                                                       Match = @('*\AMP\amp.exe'); Mode = 'alpha' }
+    @{ Id = 'chrome';      Name = 'Google Chrome';   Icon = @("$pf\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe", "$la\Google\Chrome\Application\chrome.exe"); Match = @('*\Google\Chrome\Application\chrome.exe') }
+    @{ Id = 'edge';        Name = 'Microsoft Edge';  Icon = @("$pf86\Microsoft\Edge\Application\msedge.exe", "$pf\Microsoft\Edge\Application\msedge.exe"); Match = @('*\Microsoft\Edge\Application\msedge.exe') }
+    @{ Id = 'firefox';     Name = 'Firefox';         Icon = @("$pf\Mozilla Firefox\firefox.exe", "$pf86\Mozilla Firefox\firefox.exe");                 Match = @('*\Mozilla Firefox\firefox.exe') }
     @{ Id = 'brave';       Name = 'Brave';           Icon = @("$pf\BraveSoftware\Brave-Browser\Application\brave.exe");                                Match = @('*\Brave-Browser\Application\brave.exe'); Mode = 'shape' }
     @{ Id = 'sharex';      Name = 'ShareX';          Icon = @("$pf\ShareX\ShareX.exe");                                                                 Match = @('*\ShareX\ShareX.exe'); Mode = 'alpha' }
     @{ Id = 'afterburner'; Name = 'MSI Afterburner'; Icon = @("$pf86\MSI Afterburner\MSIAfterburner.exe");                                             Match = @('*\MSI Afterburner\MSIAfterburner.exe'); Mode = 'shape' }
@@ -112,13 +115,54 @@ function Get-OriginalIcon($app) { $src = Get-IconSource $app; if ($src -like '*.
 function Restart-Explorer { Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 800; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe } }
 $script:NeedExplorer = $false
 
+function Set-SpecialFolders([string]$look) {
+    # Desktop, Documents, Downloads, Pictures, Music and Videos have their own icons. Windows 11 takes them from the
+    # per-user CLSID DefaultIcon, so each gets ITS OWN icon recoloured there. 'original' removes our entries again.
+    # first id = This PC entry, then the library / known-folder ids that carry the same icon
+    $ids = [ordered]@{ Desktop   = @('{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}', '{754AC886-DF64-4CBA-86B5-F7FBF4FBCEF5}')
+                       Documents = @('{d3162b92-9365-467a-956b-92703aca08af}', '{A8CDFF1C-4878-43be-B5FD-F8091C1C60D0}', '{FDD39AD0-238F-46AF-ADB4-6C85480369C7}')
+                       Downloads = @('{088e3905-0323-4b02-9826-5d99428e115f}', '{374DE290-123F-4565-9164-39C4925E467B}')
+                       Pictures  = @('{24ad3ad4-a569-4530-98e1-ab02f9417aa8}', '{3ADD1653-EB32-4cb0-BBD7-DFA0ABB5ACCA}', '{33E28130-4E1E-4676-835A-98395C3BC3BB}')
+                       Music     = @('{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}', '{1CF1260C-4DD0-4ebb-811F-33C572699FDE}', '{4BD8D571-6D19-48D3-BE97-422220080E43}')
+                       Videos    = @('{f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a}', '{A0953C92-50DC-43bf-BE83-3742FED03C9C}', '{18989B1D-99B5-455B-841C-AB7C74E4DDFC}') }
+    $sp = Join-Path $Root 'folders\special'; New-Item -ItemType Directory -Force $sp | Out-Null; $n = 0
+    foreach ($name in $ids.Keys) {
+      $ico = Join-Path $sp "$name-$look.ico"
+      foreach ($cl in $ids[$name]) {
+        $key = "HKCU:\Software\Classes\CLSID\$cl\DefaultIcon"
+        $cur = if (Test-Path $key) { (Get-ItemProperty $key -ErrorAction SilentlyContinue).'(default)' } else { $null }
+        if ($look -eq 'original') { if ($cur -like '*GhostIcons*') { Remove-Item $key -Force; $n++ }; continue }
+        if (-not (Test-Path $ico)) {
+            $src = (Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$($ids[$name][0])\DefaultIcon" -ErrorAction SilentlyContinue).'(default)'; if (-not $src) { continue }
+            $file, $idx = [Environment]::ExpandEnvironmentVariables($src) -split ',(?=-?\d+$)'
+            Load-Kit; $bm = [IconKit]::Extract($file, [int]$idx); if (-not $bm) { continue }
+            [IconKit]::SaveIco([IconKit]::Recolor($bm, $look), $ico)
+        }
+        if ($cur -ne "$ico,0") { New-Item $key -Force | Out-Null; Set-Item $key -Value "$ico,0"; $n++ }
+      }
+    }
+    if ($n) { $script:NeedExplorer = $true }
+    $n
+}
 function Set-AppIcon($app, [string]$look) {
     $ico = Join-Path (Join-Path $Root $app.Id) "$look.ico"
     switch (Get-Kind $app) {
         'folders' {   # every folder in Explorer (all users) - 'original' removes the override
             $want = if ($look -eq 'original') { $null } else { "$ico,0" }
+            # Windows 11 draws folders that contain files with its own yellow preview picture, which ignores the folder icon.
+            # 'Always show icons, never thumbnails' makes every folder use the chosen icon (photos/videos then show as icons too).
+            $adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; $keep = Join-Path $Root 'folders\iconsonly-before.txt'
+            $io = (Get-ItemProperty $adv -Name IconsOnly -ErrorAction SilentlyContinue).IconsOnly
+            if ($want) {
+                if (-not (Test-Path $keep)) { New-Item -ItemType Directory -Force (Split-Path $keep) | Out-Null; Set-Content $keep "$io" -Encoding ascii }
+                if ($io -ne 1) { Set-ItemProperty $adv IconsOnly 1 -Type DWord; $script:NeedExplorer = $true }
+            } elseif (Test-Path $keep) {
+                $prev = (Get-Content $keep -Raw).Trim(); if ($prev -eq '') { Remove-ItemProperty $adv -Name IconsOnly -ErrorAction SilentlyContinue } else { Set-ItemProperty $adv IconsOnly ([int]$prev) -Type DWord }
+                Remove-Item $keep -Force; $script:NeedExplorer = $true
+            }
+            $sf = Set-SpecialFolders $look
             $now = (Get-ItemProperty $ShellIcons -Name '3' -ErrorAction SilentlyContinue).'3'
-            if ($now -eq $want) { return 0 }
+            if ($now -eq $want) { return $sf }
             if ($want) { New-Item $ShellIcons -Force | Out-Null; Set-ItemProperty $ShellIcons '3' $want; Set-ItemProperty $ShellIcons '4' $want }
             else { Remove-ItemProperty $ShellIcons -Name '3', '4' -ErrorAction SilentlyContinue }
             $script:NeedExplorer = $true; return 1

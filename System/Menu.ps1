@@ -71,26 +71,54 @@ function Get-LogoLine([int]$row, [double]$beam) {
     [void]$sb.Append("$e[40m$e[37m"); "$e[40m" + $sb.ToString()
 }
 
+# one sweep of light across the logo at row $top (the cursor is put back afterwards)
+function Invoke-LogoShine([int]$top) {
+    try { [Console]::CursorVisible = $false } catch {}
+    for ($beam = -14; $beam -le 80; $beam += 5) {
+        [Console]::SetCursorPosition(0, $top)
+        for ($r = 0; $r -lt $script:Logo.Count; $r++) { [Console]::WriteLine((Get-LogoLine $r $beam)) }
+        Start-Sleep -Milliseconds 16
+    }
+    [Console]::SetCursorPosition(0, $top)
+    for ($r = 0; $r -lt $script:Logo.Count; $r++) { [Console]::WriteLine((Get-LogoLine $r -1000)) }
+    try { [Console]::CursorVisible = $true } catch {}
+}
+
 function Show-Logo {
+    $script:LogoTop = -1
     if (-not $script:VT) {   # old console without colour codes: plain version
         foreach ($l in $script:Logo) { Write-Host $l -ForegroundColor Magenta }
         Write-Host $script:LogoSub -ForegroundColor DarkGray; return
     }
-    $top = [Console]::CursorTop
-    if (-not $script:Shone) {
-        $script:Shone = $true
-        try { [Console]::CursorVisible = $false } catch {}
-        for ($beam = -14; $beam -le 80; $beam += 5) {
-            [Console]::SetCursorPosition(0, $top)
-            for ($r = 0; $r -lt $script:Logo.Count; $r++) { [Console]::WriteLine((Get-LogoLine $r $beam)) }
-            Start-Sleep -Milliseconds 16
-        }
-        try { [Console]::CursorVisible = $true } catch {}
-        [Console]::SetCursorPosition(0, $top)
-    }
+    $top = [Console]::CursorTop; $script:LogoTop = $top
+    if (-not $script:Shone) { $script:Shone = $true; Invoke-LogoShine $top; [Console]::SetCursorPosition(0, $top) }
     for ($r = 0; $r -lt $script:Logo.Count; $r++) { [Console]::WriteLine((Get-LogoLine $r -1000)) }
     $e = [char]27
     [Console]::WriteLine("$e[40m$e[38;2;150;120;200m$($script:LogoSub)$e[40m$e[37m")
+}
+
+# Like Read-Host, but the logo shines every 4 seconds while it waits for you to type
+function Read-MenuChoice([string]$prompt) {
+    Write-Host -NoNewline $prompt
+    if (-not $script:VT -or $script:LogoTop -lt 0) { return (Read-Host) }
+    $buf = ''; $next = (Get-Date).AddSeconds(4)
+    while ($true) {
+        while (-not [Console]::KeyAvailable) {
+            Start-Sleep -Milliseconds 40
+            if ((Get-Date) -ge $next) {
+                if ($script:LogoTop -ge [Console]::WindowTop) {   # only when the logo is on screen (no jumping)
+                    $cx = [Console]::CursorLeft; $cy = [Console]::CursorTop
+                    Invoke-LogoShine $script:LogoTop
+                    [Console]::SetCursorPosition($cx, $cy)
+                }
+                $next = (Get-Date).AddSeconds(4)
+            }
+        }
+        $k = [Console]::ReadKey($true)
+        if ($k.Key -eq 'Enter') { Write-Host ''; return $buf }
+        if ($k.Key -eq 'Backspace') { if ($buf.Length) { $buf = $buf.Substring(0, $buf.Length - 1); Write-Host -NoNewline "`b `b" }; continue }
+        if ($k.KeyChar -and -not [char]::IsControl($k.KeyChar)) { $buf += $k.KeyChar; Write-Host -NoNewline $k.KeyChar }
+    }
 }
 
 function Show-Header {
@@ -147,7 +175,7 @@ while ($true) {
     Write-Host ''
     Write-Host '    Q   Quit' -ForegroundColor DarkGray
     Write-Host ''
-    $c = (Read-Host '  Type a number and press Enter').Trim().ToUpper()
+    $c = (Read-MenuChoice '  Type a number and press Enter: ').Trim().ToUpper()
 
     switch ($c) {
         '1' { & (Join-Path $Sys 'Ghost-Backup.ps1') -NoPause; Wait-Menu }

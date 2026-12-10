@@ -141,6 +141,18 @@ function Set-SpecialFolders([string]$look) {
         if ($cur -ne "$ico,0") { New-Item $key -Force | Out-Null; Set-Item $key -Value "$ico,0"; $n++ }
       }
     }
+    # zipped folders (.zip) and other archives Windows opens itself (.7z .rar .tar .gz): the zipper-folder icon
+    $zico = Join-Path $sp "Zip-$look.ico"
+    foreach ($progId in 'CompressedFolder', 'ArchiveFolder') {
+        $key = "HKCU:\Software\Classes\$progId\DefaultIcon"
+        $cur = if (Test-Path $key) { (Get-ItemProperty $key -ErrorAction SilentlyContinue).'(default)' } else { $null }
+        if ($look -eq 'original') { if ($cur -like '*GhostIcons*') { Remove-Item $key -Force; $n++ }; continue }
+        if (-not (Test-Path $zico)) {
+            Load-Kit; $bm = [IconKit]::Extract("$env:SystemRoot\System32\zipfldr.dll", 0); if (-not $bm) { continue }
+            [IconKit]::SaveIco([IconKit]::Recolor($bm, $look), $zico)
+        }
+        if ($cur -ne "$zico,0") { New-Item $key -Force | Out-Null; Set-Item $key -Value "$zico,0"; $n++ }
+    }
     if ($n) { $script:NeedExplorer = $true }
     $n
 }

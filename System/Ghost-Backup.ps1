@@ -129,7 +129,8 @@ $manifest = [ordered]@{
     Computer    = $env:COMPUTERNAME
     UserName    = $env:USERNAME
 }
-# Which web browsers this PC has (the restore offers these as the default choice)
+# Proton VPN (free VPN): the restore asks whether to install it, defaulting to what this PC has
+$manifest.ProtonVpn = [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^Proton VPN' })# Which web browsers this PC has (the restore offers these as the default choice)
 $uninst = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName
 $manifest.Browsers = @(foreach ($b in @(@('Brave', '^Brave$'), @('Chrome', '^Google Chrome$'), @('Firefox', '^Mozilla Firefox'), @('OperaGX', '^Opera GX'))) {
     if ($uninst | Where-Object { $_.DisplayName -match $b[1] }) { $b[0] }

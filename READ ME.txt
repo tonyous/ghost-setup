@@ -1,4 +1,4 @@
-GHOST SPECTRE // SETUP
+﻿GHOST SPECTRE // SETUP
 ======================
 
 Double-click  GHOST SETUP.bat  - that is the only file you need.
@@ -16,13 +16,16 @@ Click Yes when Windows asks for permission. A menu opens:
        Before each part it asks:  [Y]es  [N]o  [A] yes to all
        Press Enter (or Y) to do that part, N to skip it, or A to do
        that part and every part after it without asking again.
+       At the start it also asks which browser you want, and whether to
+       install Proton VPN (free VPN - you sign in to it yourself).
 
   3  Test restore - shows what 2 would do, changes nothing.
 
   4  Restore from the OLDER backup - only if the newest one went wrong.
 
   7  Change icons - Discord, Steam, Epic, Battle.net, Xbox, NVIDIA, AMP,
-       Brave, ShareX and more, plus Folders and This PC: one look for all or a
+       Chrome, PowerShell, File Explorer and more, plus Folders, zip files,
+       This PC and the Recycle Bin: one look for all or a
        different look per app. Kept after the apps update.
 
   U  Update GHOST SETUP from GitHub - gets the newest scripts.

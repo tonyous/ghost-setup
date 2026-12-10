@@ -16,6 +16,8 @@
       -Browser X     Web browser(s) to install without asking: Brave, Chrome, Firefox, OperaGX, Edge
                      or None (several: "Brave,Chrome"). Without it you get a menu (or, with -Yes,
                      the browsers that were on the backed-up PC)
+      -Vpn Y|N       Install Proton VPN (free VPN) without asking. Without it you are asked
+                     (or, with -Yes, it is installed only if the backed-up PC had it)
 #>
 param(
     [switch]$DryRun,
@@ -25,6 +27,7 @@ param(
     [switch]$NoPause,
     [switch]$UsePrevious,
     [string]$Browser,
+    [string]$Vpn,          # Y / N: install Proton VPN without asking (default: what the backed-up PC had)
     [string]$SkipSteps,    # e.g. "3,5" - steps to skip without asking (used after the restart)
     [switch]$Resumed,      # set by the after-restart task (internal)
     [switch]$NoRestart     # never restart the PC by itself
@@ -38,6 +41,7 @@ if (-not $isAdmin) {
     $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
     foreach ($sw in 'DryRun', 'ForceNvidia', 'SkipApps', 'Yes', 'NoPause', 'UsePrevious', 'Resumed', 'NoRestart') { if ((Get-Variable $sw -ValueOnly)) { $argLine += " -$sw" } }
     if ($Browser) { $argLine += " -Browser `"$Browser`"" }
+    if ($Vpn) { $argLine += " -Vpn $Vpn" }
     if ($SkipSteps) { $argLine += " -SkipSteps `"$SkipSteps`"" }
     Start-Process powershell.exe -Verb RunAs -ArgumentList $argLine
     exit
@@ -397,6 +401,23 @@ $ChosenBrowsers = @($ChosenBrowsers)
 if ($ChosenBrowsers.Count) { Add-Result 'OK' 'Browser' "Browser: $(($ChosenBrowsers | ForEach-Object { $BrowserList[$_].Name }) -join ', ')" }
 else { Add-Result 'INFO' 'Browser' 'No browser chosen - none will be installed' }
 
+# Proton VPN (free, no data limit) - optional: asked here so the restore does not stop for it later
+$VpnApp = @{ Id = 'Proton.ProtonVPN'; Name = 'Proton VPN (free VPN)'; Match = '^Proton VPN'; Url = 'https://protonvpn.com/download' }
+$vpnBackup = [bool]$Mf.ProtonVpn
+if ($Vpn) { $WantVpn = $Vpn -match '^(y|yes|1|true)$' }
+elseif ($Yes) { $WantVpn = $vpnBackup }
+else {
+    $vpnHave = Get-InstalledApp $VpnApp.Match
+    Write-Host ''
+    Write-Host '    Install Proton VPN? Free VPN, no data limit, made by Proton (Switzerland).' -ForegroundColor Cyan
+    Write-Host "      You sign in or make a free account in the app yourself.$(if ($vpnHave) { '  (already installed)' } elseif ($vpnBackup) { '  (on your backed-up PC)' })" -ForegroundColor DarkGray
+    $def = if ($vpnBackup) { 'Y' } else { 'N' }
+    $a = Read-Host "    Y = install, N = skip  (just press Enter for $def)"
+    if (-not $a.Trim()) { $a = $def }
+    $WantVpn = $a.Trim() -match '^(y|yes)$'
+}
+if ($WantVpn) { Add-Result 'OK' 'VPN' 'Proton VPN will be installed' } else { Add-Result 'INFO' 'VPN' 'Proton VPN not chosen - skipped' }
+
 # ---------------------------------------------------------------- 02
 if (Enter-GhostStep 2 'Apps (winget -> offline installer -> manual link)') {
 $apps = @(
@@ -416,6 +437,7 @@ $apps = @(
     @{ Id = 'Nvidia.PhysX';                       Name = 'NVIDIA PhysX';             Match = '^NVIDIA PhysX';                                         Url = 'https://www.nvidia.com/drivers/' }
 )
 foreach ($k in $ChosenBrowsers) { $apps += $BrowserList[$k] }   # the browser(s) picked in step 1
+if ($WantVpn) { $apps += $VpnApp }                               # Proton VPN, if picked in step 1
 if ($SkipApps) { Add-Result 'SKIP' 'Apps' 'Skipped (-SkipApps)' }
 else {
     foreach ($app in $apps) {
@@ -1368,6 +1390,7 @@ if (-not $DryRun -and -not $Resumed -and -not $NoRestart -and ($script:NeedsRebo
         # (no -NoPause: after the restart the window stays open so the person sees the final result)
         foreach ($sw in 'SkipApps', 'UsePrevious', 'ForceNvidia') { if ((Get-Variable $sw -ValueOnly)) { $argLine += " -$sw" } }
         $argLine += " -Browser `"$(if ($ChosenBrowsers.Count) { $ChosenBrowsers -join ',' } else { 'None' })`""
+        $argLine += " -Vpn $(if ($WantVpn) { 'Y' } else { 'N' })"   # the after-restart part does not ask again
         try {
             $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
             $tr = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"

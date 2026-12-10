@@ -1,0 +1,7 @@
+# Personal backup data and logs stay on this drive - never on GitHub
+System/Backup/
+System/Backup_previous/
+System/Logs/
+System/update-installed.txt
+Thumbs.db
+desktop.ini

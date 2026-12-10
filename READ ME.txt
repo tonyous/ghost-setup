@@ -1,0 +1,38 @@
+GHOST SPECTRE // SETUP
+======================
+
+Double-click  GHOST SETUP.bat  - that is the only file you need.
+Click Yes when Windows asks for permission. A menu opens:
+
+  1  Save a backup of this PC
+       Do this after you change anything (new driver, new COD config,
+       new Afterburner curve...). Your last backup is kept as the
+       "older one", so a bad backup never wipes a good one.
+
+  2  Restore this PC from the backup
+       Do this on a fresh Ghost Spectre install. It installs your apps,
+       the newest NVIDIA driver, and puts all your settings back.
+       Reboot when it says so, then choose 2 again to finish.
+       Before each part it asks:  [Y]es  [N]o  [A] yes to all
+       Press Enter (or Y) to do that part, N to skip it, or A to do
+       that part and every part after it without asking again.
+
+  3  Test restore - shows what 2 would do, changes nothing.
+
+  4  Restore from the OLDER backup - only if the newest one went wrong.
+
+  7  Change app icons - Discord, Steam, Epic, Battle.net, Ubisoft, EA,
+       GOG, Riot, Rockstar: pick one look for all of them or a
+       different look per app. Kept after the apps update.
+
+  U  Update GHOST SETUP from GitHub - gets the newest scripts.
+       Your backups are never touched. The menu tells you when
+       an update is waiting.
+
+The menu always shows when your backup was saved and from which PC.
+
+When a restore finishes, open GHOST-RESTORE-TODO.txt on your Desktop
+for the few things that must be done by hand.
+
+Keep this whole folder on the E: drive (never on C: - reinstalling
+Windows wipes C:). Do not move or rename things inside the System folder.

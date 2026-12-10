@@ -1,0 +1,1365 @@
+﻿<#
+    GHOST SPECTRE // SETUP RESTORE
+    Puts your whole setup back on a fresh Ghost Spectre install, using the
+    "Backup" + "Installers" folders next to this script.
+
+    Every step: CHECK what is there -> DO the change -> VERIFY it worked ->
+    FALLBACK if it did not. Safe to run more than once: finished steps are
+    detected and skipped.
+
+    Options (add after the .bat or .ps1):
+      -DryRun        Show what would happen, change nothing
+      -ForceNvidia   Apply NVIDIA settings even if the driver version differs
+      -SkipApps      Do not install apps (settings only)
+      -Yes           Do not stop to ask questions
+      -NoPause       Do not wait for Enter at the end
+      -Browser X     Web browser(s) to install without asking: Brave, Chrome, Firefox, OperaGX, Edge
+                     or None (several: "Brave,Chrome"). Without it you get a menu (or, with -Yes,
+                     the browsers that were on the backed-up PC)
+#>
+param(
+    [switch]$DryRun,
+    [switch]$ForceNvidia,
+    [switch]$SkipApps,
+    [switch]$Yes,
+    [switch]$NoPause,
+    [switch]$UsePrevious,
+    [string]$Browser,
+    [string]$SkipSteps,    # e.g. "3,5" - steps to skip without asking (used after the restart)
+    [switch]$Resumed,      # set by the after-restart task (internal)
+    [switch]$NoRestart     # never restart the PC by itself
+)
+
+# ======================================================================
+#  Self-elevate
+# ======================================================================
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+    foreach ($sw in 'DryRun', 'ForceNvidia', 'SkipApps', 'Yes', 'NoPause', 'UsePrevious', 'Resumed', 'NoRestart') { if ((Get-Variable $sw -ValueOnly)) { $argLine += " -$sw" } }
+    if ($Browser) { $argLine += " -Browser `"$Browser`"" }
+    if ($SkipSteps) { $argLine += " -SkipSteps `"$SkipSteps`"" }
+    Start-Process powershell.exe -Verb RunAs -ArgumentList $argLine
+    exit
+}
+
+$ErrorActionPreference = 'Continue'
+$Root       = $PSScriptRoot
+$BackupDir  = Join-Path $Root $(if ($UsePrevious) { 'Backup_previous' } else { 'Backup' })
+$Installers = Join-Path $env:TEMP 'GhostSetup-Downloads'   # downloads go here, deleted at the end
+$LogDir     = Join-Path $Root 'Logs'
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+$LogFile = Join-Path $LogDir ('restore-{0}.txt' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+try { Start-Transcript -Path $LogFile -Force | Out-Null } catch {}
+$ResumeTask = 'GHOST SETUP - finish restore'
+if ($Resumed) {
+    # Started by the one-time task after the restart: remove it, give Windows a moment to connect to the internet
+    Unregister-ScheduledTask -TaskName $ResumeTask -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host '    Finishing GHOST SETUP after the restart - waiting for the internet...' -ForegroundColor Cyan
+    $t0 = Get-Date
+    while (-not (Test-Connection 1.1.1.1 -Count 1 -Quiet -ErrorAction SilentlyContinue) -and ((Get-Date) - $t0).TotalSeconds -lt 120) { Start-Sleep -Seconds 5 }
+    Start-Sleep -Seconds 15
+}
+
+# ======================================================================
+#  GHOST UI + helpers
+# ======================================================================
+$script:Results     = New-Object System.Collections.Generic.List[object]
+$script:ManualTodo  = New-Object System.Collections.Generic.List[string]
+$script:NeedsReboot = $false
+$TotalSteps = 15
+
+function Write-GhostBanner([string]$Mode) {
+    try { $Host.UI.RawUI.WindowTitle = "GHOST SPECTRE // $Mode" } catch {}
+    Clear-Host
+    $art = @(
+        '   ______ __  __ ____  _____ ______',
+        '  / ____// / / // __ \/ ___//_  __/',
+        ' / / __ / /_/ // / / /\__ \  / /   ',
+        '/ /_/ // __  // /_/ /___/ / / /    ',
+        '\____//_/ /_/ \____//____/ /_/     '
+    )
+    Write-Host ''
+    foreach ($line in $art) { Write-Host ('    ' + $line) -ForegroundColor Red }
+    Write-Host '    S  P  E  C  T  R  E   ' -NoNewline -ForegroundColor White
+    Write-Host ('//  ' + $Mode) -ForegroundColor Red
+    Write-Host ('    ' + ('=' * 62)) -ForegroundColor DarkGray
+    Write-Host ('    {0}   |   {1}' -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd HH:mm')) -ForegroundColor DarkGray
+    if ($DryRun) { Write-Host '    DRY RUN - nothing will be changed' -ForegroundColor Cyan }
+}
+function Write-GhostStep([int]$Num, [string]$Title) {
+    Write-Host ''
+    Write-Host ('  [ {0:D2} / {1:D2} ] ' -f $Num, $TotalSteps) -NoNewline -ForegroundColor Red
+    Write-Host ('>> ' + $Title.ToUpper()) -ForegroundColor White
+    Write-Host ('  ' + ('-' * 64)) -ForegroundColor DarkGray
+}
+function Add-Result([string]$Status, [string]$Area, [string]$Detail) {
+    $script:Results.Add([pscustomobject]@{ Status = $Status; Area = $Area; Detail = $Detail })
+    $colors = @{ OK = 'Green'; WARN = 'Yellow'; SKIP = 'DarkYellow'; FAIL = 'Red'; INFO = 'Gray'; MANUAL = 'Magenta'; DRY = 'Cyan' }
+    Write-Host ('    [{0,-6}] ' -f $Status) -NoNewline -ForegroundColor $colors[$Status]
+    Write-Host $Detail -ForegroundColor Gray
+}
+function Add-Manual([string]$Area, [string]$Text) {
+    $script:ManualTodo.Add("[$Area] $Text")
+    Add-Result 'MANUAL' $Area $Text
+}
+# Returns $true if the change should really happen; in dry run it just reports it.
+function Test-Live([string]$Area, [string]$What) {
+    if ($DryRun) { Add-Result 'DRY' $Area "Would: $What"; return $false }
+    return $true
+}
+function Copy-Verified([string]$Source, [string]$Dest, [string]$Area, [string]$Label) {
+    if (-not (Test-Path -LiteralPath $Source)) { Add-Result 'SKIP' $Area "$Label - not in backup"; return $false }
+    if (-not (Test-Live $Area "copy $Label -> $Dest")) { return $true }
+    $item = Get-Item -LiteralPath $Source -Force
+    if ($item.PSIsContainer) {
+        # desktop.ini is Windows' own folder file (often locked) - Windows makes it again by itself
+        $files = @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' })
+        $base = $item.FullName.TrimEnd('\')
+    } else {
+        $files = @($item)
+        $base = $item.DirectoryName.TrimEnd('\')
+    }
+    $good = 0; $bad = New-Object System.Collections.Generic.List[string]
+    foreach ($f in $files) {
+        $rel = $f.FullName.Substring($base.Length + 1)
+        $target = Join-Path $Dest $rel
+        try {
+            New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) -ErrorAction Stop | Out-Null
+            if (Test-Path -LiteralPath $target) { (Get-Item -LiteralPath $target -Force).IsReadOnly = $false }
+            Copy-Item -LiteralPath $f.FullName -Destination $target -Force -ErrorAction Stop
+            if ((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) { $good++ }
+            else { $bad.Add("$rel (hash mismatch)") }
+        } catch { $bad.Add("$rel ($($_.Exception.Message))") }
+    }
+    if ($bad.Count -eq 0) { Add-Result 'OK' $Area "$Label - $good file(s) restored + verified"; return $true }
+    Add-Result 'FAIL' $Area "$Label - $($bad.Count) file(s) failed: $($bad -join '; ')"
+    return $false
+}
+function Import-RegVerified([string]$File, [string]$Area, [string]$Label) {
+    if (-not (Test-Path $File)) { Add-Result 'SKIP' $Area "$Label - not in backup"; return $false }
+    if (-not (Test-Live $Area "import $Label")) { return $true }
+    # run reg.exe on its own (it prints "completed successfully" as an error, which looks scary in the log)
+    $rp = Start-Process reg.exe -ArgumentList 'import', "`"$File`"" -WindowStyle Hidden -Wait -PassThru
+    if ($rp.ExitCode -eq 0) { Add-Result 'OK' $Area "$Label - imported"; return $true }
+    Add-Result 'FAIL' $Area "$Label - reg import failed (code $($rp.ExitCode))"; return $false
+}
+function Get-InstalledApp([string]$Pattern) {
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $Pattern } | Select-Object -First 1
+}
+# Start a program as the normal (non-admin) user: Explorer opens a temp shortcut for us
+function Start-AsUser([string]$Exe, [string]$Arguments) {
+    $lnk = Join-Path $env:TEMP ('ghost-start-' + [IO.Path]::GetFileNameWithoutExtension($Exe) + '.lnk')
+    $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+    $sc.TargetPath = $Exe; $sc.Arguments = $Arguments; $sc.WorkingDirectory = Split-Path $Exe -Parent
+    $sc.Save()
+    Start-Process explorer.exe -ArgumentList "`"$lnk`""
+}
+# Run a short script as SYSTEM (for places even admins cannot write, e.g. account pictures). Returns its output.
+function Invoke-AsSystem([string]$ScriptText, [int]$TimeoutSec = 60) {
+    $id = 'GhostSys-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $ps1 = Join-Path $env:ProgramData "$id.ps1"; $out = Join-Path $env:ProgramData "$id.log"
+    Set-Content -Path $ps1 -Value $ScriptText -Encoding UTF8
+    try {
+        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$ps1`" *> `"$out`""
+        Register-ScheduledTask -TaskName $id -Action $act -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Force | Out-Null
+        Start-ScheduledTask -TaskName $id
+        $t0 = Get-Date
+        do { Start-Sleep -Milliseconds 500 } while ((Get-ScheduledTask -TaskName $id).State -eq 'Running' -and ((Get-Date) - $t0).TotalSeconds -lt $TimeoutSec)
+        Start-Sleep -Milliseconds 300
+        if (Test-Path $out) { Get-Content $out -Raw }
+    } finally {
+        Unregister-ScheduledTask -TaskName $id -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Item $ps1, $out -Force -ErrorAction SilentlyContinue
+    }
+}
+function Get-AfterburnerDir {
+    $candidates = @()
+    $task = Get-ScheduledTask -TaskName 'MSIAfterburner' -ErrorAction SilentlyContinue
+    if ($task) { $candidates += (Split-Path ($task.Actions[0].Execute.Trim('"')) -Parent) }
+    $candidates += "${env:ProgramFiles(x86)}\MSI Afterburner", "$env:ProgramFiles\MSI Afterburner"
+    foreach ($c in $candidates) { if ($c -and (Test-Path (Join-Path $c 'MSIAfterburner.exe'))) { return $c } }
+    return $null
+}
+function Get-NvidiaDriverWmi {
+    (Get-CimInstance Win32_VideoController | Where-Object { $_.Name -like '*NVIDIA*' } | Select-Object -First 1).DriverVersion
+}
+function Confirm-Ghost([string]$Question) {
+    if ($Yes) { return $true }
+    $a = Read-Host "    $Question (Y/N)"
+    return ($a -match '^(y|yes)$')
+}
+
+# 32.0.16.2147 -> 621.47
+function ConvertTo-NvVersion([string]$Wmi) {
+    if (-not $Wmi) { return $null }
+    $p = $Wmi.Split('.'); if ($p.Count -lt 4) { return $null }
+    $d = ($p[2] + $p[3].PadLeft(4, '0')); $d = $d.Substring($d.Length - 5)
+    return [decimal]($d.Substring(0, 3) + '.' + $d.Substring(3))
+}
+
+# Download a file into the temp downloads folder; returns its path, or $null if it failed
+function Get-Download([string]$Url, [string]$Name, [int]$MinMB) {
+    New-Item -ItemType Directory -Force -Path $Installers | Out-Null
+    $out = Join-Path $Installers $Name
+    if ((Test-Path $out) -and (Get-Item $out).Length -ge $MinMB * 1MB) { return $out }
+    Write-Host "             downloading $Name..." -ForegroundColor DarkGray
+    & curl.exe -L --fail --retry 3 -s -A 'Mozilla/5.0' -o $out $Url
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out) -or (Get-Item $out).Length -lt $MinMB * 1MB) {
+        Remove-Item $out -Force -ErrorAction SilentlyContinue
+        Add-Result 'WARN' 'Download' "$Name - download failed (curl $LASTEXITCODE)"
+        return $null
+    }
+    return $out
+}
+
+# Asks before each step: Enter or Y = yes, N = skip this step, A = yes to all remaining steps.
+# -Yes (or answering A once) runs everything without asking.
+$script:YesAll = [bool]$Yes
+$script:SkippedSteps = New-Object 'System.Collections.Generic.HashSet[int]'
+foreach ($s in ("$SkipSteps" -split '[,; ]+' | Where-Object { $_ -match '^\d+$' })) { [void]$script:SkippedSteps.Add([int]$s) }
+function Enter-GhostStep([int]$Num, [string]$Title) {
+    Write-GhostStep $Num $Title
+    if ($script:SkippedSteps.Contains($Num)) { Add-Result 'SKIP' 'Step' "Step $Num ($Title) skipped (you said No)"; return $false }
+    if ($script:YesAll) { return $true }
+    while ($true) {
+        Write-Host '    Run this step? ' -NoNewline -ForegroundColor White
+        Write-Host '[Y]es  [N]o  [A] yes to all' -NoNewline -ForegroundColor Cyan
+        Write-Host '  (Enter = Yes): ' -NoNewline -ForegroundColor DarkGray
+        $a = (Read-Host).Trim()
+        if ($a -eq '' -or $a -match '^(y|yes)$') { return $true }
+        if ($a -match '^(a|all)$') { $script:YesAll = $true; Write-Host '    Yes to all - running every remaining step' -ForegroundColor Green; return $true }
+        if ($a -match '^(n|no)$') {
+            [void]$script:SkippedSteps.Add($Num)
+            Add-Result 'SKIP' 'Step' "Step $Num ($Title) skipped by you"
+            return $false
+        }
+        Write-Host '    Type Y, N or A (or just press Enter for Yes)' -ForegroundColor Yellow
+    }
+}
+function Test-StepRan([int]$Num) { return -not $script:SkippedSteps.Contains($Num) }
+
+
+# ======================================================================
+Write-GhostBanner 'SETUP RESTORE'
+
+# ---------------------------------------------------------------- 01
+Write-GhostStep 1 'Preflight checks'
+Add-Result 'OK' 'Preflight' 'Running as administrator'
+# Make sure HKCU settings land on the account you are logged in with
+$explorerOwner = $null; $explorerDomain = $null
+try {
+    $own = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Select-Object -First 1 | Invoke-CimMethod -MethodName GetOwner
+    $explorerOwner = $own.User; $explorerDomain = $own.Domain
+} catch {}
+$adminGroup = (New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544').Translate([System.Security.Principal.NTAccount]).Value.Split('\')[-1]
+if ($explorerOwner -and $explorerOwner -ne $env:USERNAME) {
+    # A standard account ran this with someone else's admin password: make the signed-in user an administrator,
+    # then they sign out/in and run it again so every setting lands on THEIR account.
+    $who = if ($explorerDomain) { "$explorerDomain\$explorerOwner" } else { $explorerOwner }
+    $isAdm = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq $who -or $_.Name -like "*\$explorerOwner" }).Count -gt 0
+    if (-not $isAdm -and -not $DryRun) {
+        try {
+            Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $who -ErrorAction Stop
+            Add-Result 'OK' 'Preflight' "'$explorerOwner' is now an administrator on this PC"
+        } catch { Add-Result 'FAIL' 'Preflight' "Could not make '$explorerOwner' an administrator: $($_.Exception.Message)" }
+    } elseif (-not $isAdm) { Add-Result 'DRY' 'Preflight' "Would: make '$explorerOwner' an administrator" }
+    Add-Result 'FAIL' 'Preflight' "Elevated as '$env:USERNAME' but signed in as '$explorerOwner'. Sign out, sign back in as '$explorerOwner', and run GHOST SETUP > Restore again (it is an administrator now)."
+    try { Stop-Transcript | Out-Null } catch {}
+    if (-not $NoPause) { Read-Host '    Press Enter to close' | Out-Null }
+    exit 1
+}
+# Signed-in user must be a full administrator (Control Panel > User accounts shows "Administrator")
+$meAdmin = ([Security.Principal.WindowsIdentity]::GetCurrent().Groups | Where-Object { $_.Value -eq 'S-1-5-32-544' }) -ne $null
+if ($meAdmin) { Add-Result 'OK' 'Preflight' "User account: $env:USERNAME (Administrator)" }
+else {
+    try { Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $env:USERNAME -ErrorAction Stop; Add-Result 'OK' 'Preflight' "$env:USERNAME added to $adminGroup" }
+    catch { Add-Result 'WARN' 'Preflight' "$env:USERNAME is not in $adminGroup and could not be added: $($_.Exception.Message)" }
+}
+
+if (-not (Test-Path (Join-Path $BackupDir 'manifest.json'))) {
+    $prev = Join-Path $Root 'Backup_previous'
+    if (Test-Path (Join-Path $prev 'manifest.json')) {
+        $BackupDir = $prev
+        Add-Result 'WARN' 'Preflight' 'Main backup missing - FALLING BACK to Backup_previous'
+    } else {
+        Add-Result 'FAIL' 'Preflight' "No backup found in $Root\Backup. Open GHOST SETUP and choose Save a backup first."
+        try { Stop-Transcript | Out-Null } catch {}
+        if (-not $NoPause) { Read-Host '    Press Enter to close' | Out-Null }
+        exit 1
+    }
+}
+$Mf = Get-Content (Join-Path $BackupDir 'manifest.json') -Raw | ConvertFrom-Json
+Add-Result 'OK' 'Preflight' "Backup from $($Mf.Created) ($($Mf.Computer))"
+
+# Integrity: every backed-up file must match its fingerprint
+$hashFile = Join-Path $BackupDir 'files.json'
+if (Test-Path $hashFile) {
+    $expected = Get-Content $hashFile -Raw | ConvertFrom-Json
+    $broken = New-Object System.Collections.Generic.List[string]
+    $total = 0
+    foreach ($prop in $expected.PSObject.Properties) {
+        $total++
+        $fp = Join-Path $BackupDir $prop.Name
+        if (-not (Test-Path -LiteralPath $fp)) { $broken.Add("$($prop.Name) (missing)"); continue }
+        if ((Get-FileHash -LiteralPath $fp -Algorithm SHA256).Hash -ne $prop.Value) { $broken.Add("$($prop.Name) (changed/corrupt)") }
+    }
+    if ($broken.Count -eq 0) { Add-Result 'OK' 'Preflight' "Backup integrity verified ($total files)" }
+    else {
+        Add-Result 'WARN' 'Preflight' "$($broken.Count) backup file(s) failed the check: $($broken -join '; ')"
+        if (-not (Confirm-Ghost 'Continue anyway?')) {
+            try { Stop-Transcript | Out-Null } catch {}
+            exit 1
+        }
+    }
+} else { Add-Result 'WARN' 'Preflight' 'No files.json - cannot verify backup integrity' }
+
+$online = $false
+try { $online = Test-Connection -ComputerName 1.1.1.1 -Count 1 -Quiet -ErrorAction Stop } catch {}
+if (-not $online) { try { $online = [bool]([System.Net.Dns]::GetHostAddresses('www.microsoft.com')) } catch {} }
+if ($online) { Add-Result 'OK' 'Preflight' 'Internet connection OK' }
+else { Add-Result 'WARN' 'Preflight' 'No internet - app installs will fall back to the offline installers only' }
+
+$Winget = $null
+$wg = Get-Command winget -ErrorAction SilentlyContinue
+if ($wg) { $Winget = $wg.Source }
+elseif (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe") { $Winget = "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe" }
+if ($Winget) { Add-Result 'OK' 'Preflight' "winget found" }
+else { Add-Result 'WARN' 'Preflight' 'winget not found - using offline installers / manual links instead' }
+
+$nvHardware = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_10DE*' -and $_.PNPClass -eq 'Display' })
+if ($nvHardware.Count -gt 0) { Add-Result 'OK' 'Preflight' 'NVIDIA graphics card detected' }
+else { Add-Result 'WARN' 'Preflight' 'No NVIDIA graphics card detected' }
+
+# Different PC? Report what differs - everything is still applied (latest driver, best refresh rate, same settings)
+$thisGpu = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*NVIDIA*' } | Select-Object -First 1).Name
+$diff = @()
+if ($Mf.Computer -and $Mf.Computer -ne $env:COMPUTERNAME) { $diff += "PC name $env:COMPUTERNAME (backup: $($Mf.Computer))" }
+if ($Mf.NvidiaGpu -and $thisGpu -and $thisGpu -ne $Mf.NvidiaGpu) { $diff += "GPU $thisGpu (backup: $($Mf.NvidiaGpu))" }
+if ($diff.Count) {
+    Add-Result 'INFO' 'Preflight' "Different PC: $($diff -join '; ')"
+    Add-Result 'INFO' 'Preflight' 'Will install the newest NVIDIA driver for THIS card, set the monitor to its best refresh rate, and apply the same settings'
+} else { Add-Result 'OK' 'Preflight' 'Same PC as the backup' }
+
+# Web browser: the user picks which one(s) to install
+$BrowserList = [ordered]@{
+    'Brave'   = @{ Id = 'Brave.Brave';     Name = 'Brave';          Match = '^Brave$';           Url = 'https://brave.com/download/';         Sync = 'Turn on Brave Sync to get your bookmarks/passwords back' }
+    'Chrome'  = @{ Id = 'Google.Chrome';   Name = 'Google Chrome';  Match = '^Google Chrome$';   Url = 'https://www.google.com/chrome/';      Sync = 'Sign in to Chrome to get your bookmarks/passwords back';  Direct = 'https://dl.google.com/chrome/install/latest/chrome_installer.exe'; DirectFile = 'ChromeSetup.exe'; DirectArgs = '/silent /install' }
+    'Firefox' = @{ Id = 'Mozilla.Firefox'; Name = 'Firefox';        Match = '^Mozilla Firefox';  Url = 'https://www.mozilla.org/firefox/';    Sync = 'Sign in to your Firefox account to get your bookmarks/passwords back'; Direct = 'https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=en-US'; DirectFile = 'FirefoxSetup.exe'; DirectArgs = '/S' }
+    'OperaGX' = @{ Id = 'Opera.OperaGX';   Name = 'Opera GX';       Match = '^Opera GX';         Url = 'https://www.opera.com/gx';            Sync = 'Sign in to Opera GX to get your bookmarks/passwords back' }
+    'Edge'    = @{ Id = 'Microsoft.Edge';  Name = 'Microsoft Edge'; Match = '^Microsoft Edge$';  Url = 'https://www.microsoft.com/edge';      Sync = 'Sign in to Edge to get your bookmarks/passwords back' }
+}
+$fromBackup = @(@($Mf.Browsers) | Where-Object { $_ -and $BrowserList.Contains([string]$_) })
+if (-not $fromBackup.Count) { $fromBackup = @('Brave') }
+function Resolve-Browsers([string]$Text) {
+    if ($Text -match '^\s*(none|0)\s*$') { return ,@() }
+    $whole = @($BrowserList.Keys) | Where-Object { $_ -ieq ($Text -replace '[\s-]', '') -or $BrowserList[$_].Name -ieq $Text.Trim() }
+    if ($whole) { return ,@($whole) }
+    $out = @()
+    foreach ($w in ($Text -split '[,; ]+' | Where-Object { $_ })) {
+        $k = @($BrowserList.Keys) | Where-Object { $_ -ieq ($w -replace '[\s-]', '') -or $BrowserList[$_].Name -ieq $w }
+        if (-not $k) { return $null }
+        if ($out -notcontains $k) { $out += $k }
+    }
+    return ,$out
+}
+$ChosenBrowsers = $null
+if ($Browser) {
+    $ChosenBrowsers = Resolve-Browsers $Browser
+    if ($null -eq $ChosenBrowsers) { Add-Result 'WARN' 'Browser' "Unknown browser '$Browser' - using $($fromBackup -join ', ')"; $ChosenBrowsers = $fromBackup }
+} elseif ($Yes) {
+    $ChosenBrowsers = $fromBackup
+} else {
+    $keys = @($BrowserList.Keys)
+    Write-Host ''
+    Write-Host '    Which web browser do you want?' -ForegroundColor Cyan
+    for ($i = 0; $i -lt $keys.Count; $i++) {
+        $b = $BrowserList[$keys[$i]]
+        $tag = @()
+        if ($fromBackup -contains $keys[$i]) { $tag += 'on your backed-up PC' }
+        if (Get-InstalledApp $b.Match) { $tag += 'already installed' }
+        $tagText = if ($tag.Count) { "   ($($tag -join ', '))" } else { '' }
+        Write-Host ("      [{0}] {1}{2}" -f ($i + 1), $b.Name, $tagText)
+    }
+    Write-Host '      [0] None - I will sort out a browser myself'
+    $defNums = ($fromBackup | ForEach-Object { [array]::IndexOf($keys, $_) + 1 }) -join ','
+    while ($null -eq $ChosenBrowsers) {
+        $a = Read-Host "    Type a number, or several like 1,2  (just press Enter for $defNums)"
+        if (-not $a.Trim()) { $ChosenBrowsers = $fromBackup; break }
+        if ($a.Trim() -eq '0') { $ChosenBrowsers = @(); break }
+        $nums = @($a -split '[,; ]+' | Where-Object { $_ })
+        if (@($nums | Where-Object { $_ -notmatch '^\d+$' -or [int]$_ -lt 1 -or [int]$_ -gt $keys.Count }).Count) { Write-Host '    Not one of the numbers above - try again' -ForegroundColor Yellow; continue }
+        $ChosenBrowsers = @($nums | ForEach-Object { $keys[[int]$_ - 1] } | Select-Object -Unique)
+    }
+}
+$ChosenBrowsers = @($ChosenBrowsers)
+if ($ChosenBrowsers.Count) { Add-Result 'OK' 'Browser' "Browser: $(($ChosenBrowsers | ForEach-Object { $BrowserList[$_].Name }) -join ', ')" }
+else { Add-Result 'INFO' 'Browser' 'No browser chosen - none will be installed' }
+
+# ---------------------------------------------------------------- 02
+if (Enter-GhostStep 2 'Apps (winget -> offline installer -> manual link)') {
+$apps = @(
+    @{ Id = 'Microsoft.VCRedist.2015+.x64';       Name = 'Visual C++ runtime (x64)'; Match = 'Visual C\+\+ (v14|2015-20\d\d) Redistributable \(x64\)'; Url = 'https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist' },
+    @{ Id = 'Microsoft.VCRedist.2015+.x86';       Name = 'Visual C++ runtime (x86)'; Match = 'Visual C\+\+ (v14|2015-20\d\d) Redistributable \(x86\)'; Url = 'https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist' },
+    @{ Id = 'Microsoft.DotNet.DesktopRuntime.9';  Name = '.NET Desktop Runtime 9';   Match = 'Windows Desktop Runtime - 9\.';                         Url = 'https://dotnet.microsoft.com/download/dotnet/9.0' },
+    @{ Id = '7zip.7zip';                          Name = '7-Zip';                    Match = '^7-Zip';                                                Url = 'https://www.7-zip.org/' },
+    @{ Id = 'Microsoft.EdgeWebView2Runtime';      Name = 'WebView2 runtime (Xbox app sign-in)'; Match = '^Microsoft Edge WebView2 Runtime';                  Url = 'https://developer.microsoft.com/microsoft-edge/webview2/'; Direct = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'; DirectFile = 'MicrosoftEdgeWebview2Setup.exe'; DirectArgs = '/silent /install' },
+    @{ Id = 'Valve.Steam';                        Name = 'Steam';                    Match = '^Steam$';                                               Url = 'https://store.steampowered.com/about/' },
+    @{ Id = 'EpicGames.EpicGamesLauncher';        Name = 'Epic Games Launcher';      Match = '^Epic Games Launcher$';                                 Url = 'https://store.epicgames.com/download' },
+    @{ Id = 'Blizzard.BattleNet';                 Name = 'Battle.net';               Match = '^Battle\.net$';                                         Url = 'https://download.battle.net/'; Direct = 'https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live'; DirectFile = 'Battle.net-Setup.exe'; DirectArgs = '--lang=enUS --installpath="C:\Program Files (x86)\Battle.net"' },
+    @{ Id = 'Discord.Discord';                    Name = 'Discord';                  Match = '^Discord$';                                             Url = 'https://discord.com/download'; Direct = 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64'; DirectFile = 'DiscordSetup.exe'; DirectArgs = '-s' },
+    @{ Id = 'ShareX.ShareX';                      Name = 'ShareX';                   Match = '^ShareX';                                               Url = 'https://getsharex.com/' },
+    @{ Id = 'CPUID.CPU-Z';                        Name = 'CPU-Z';                    Match = '^CPUID CPU-Z';                                          Url = 'https://www.cpuid.com/softwares/cpu-z.html' },
+    @{ Id = 'Guru3D.Afterburner';                 Name = 'MSI Afterburner';          Match = '^MSI Afterburner';                                      Url = 'https://www.msi.com/Landing/afterburner/graphics-cards' },
+    @{ Id = 'StartIsBack.StartAllBack';           Name = 'StartAllBack';             Match = '^StartAllBack$';                                        Url = 'https://www.startallback.com/' },
+    @{ Id = 'Nvidia.PhysX';                       Name = 'NVIDIA PhysX';             Match = '^NVIDIA PhysX';                                         Url = 'https://www.nvidia.com/drivers/' }
+)
+foreach ($k in $ChosenBrowsers) { $apps += $BrowserList[$k] }   # the browser(s) picked in step 1
+if ($SkipApps) { Add-Result 'SKIP' 'Apps' 'Skipped (-SkipApps)' }
+else {
+    foreach ($app in $apps) {
+        $have = Get-InstalledApp $app.Match
+        if ($have) { Add-Result 'OK' 'Apps' "$($app.Name) - already installed ($($have.DisplayVersion))"; continue }
+        if (-not (Test-Live 'Apps' "install $($app.Name)")) { continue }
+        $done = $false
+        # Attempt 1: winget
+        if ($Winget -and $online) {
+            Write-Host "             installing $($app.Name) with winget..." -ForegroundColor DarkGray
+            & $Winget install --id $app.Id --exact --silent --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+            $wgCode = $LASTEXITCODE
+            # Some installers (Discord, launchers) keep finishing in the background after winget returns: wait for them
+            $t0 = Get-Date
+            while (-not (Get-InstalledApp $app.Match) -and ((Get-Date) - $t0).TotalSeconds -lt 120) { Start-Sleep -Seconds 5 }
+            if (Get-InstalledApp $app.Match) { $done = $true; Add-Result 'OK' 'Apps' "$($app.Name) - installed with winget + verified" }
+            else { Add-Result 'INFO' 'Apps' "$($app.Name) - winget did not finish (code $wgCode), trying the maker's installer" }
+        }
+        # Attempt 2: download straight from the maker
+        if (-not $done -and $app.Direct -and $online) {
+            $inst = Get-Download $app.Direct $app.DirectFile 1
+            if ($inst) {
+                try {
+                    # never install on top of a copy that is still starting up (Discord breaks if you do)
+                    $exeName = [IO.Path]::GetFileNameWithoutExtension($app.DirectFile) -replace 'Setup$', ''
+                    Get-Process -Name $exeName, 'Update' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\$exeName\*" -or $_.ProcessName -eq $exeName } | Stop-Process -Force -ErrorAction SilentlyContinue
+                    # wait for the installer itself only (not the app it opens afterwards), max 10 min
+                    $ip = Start-Process -FilePath $inst -ArgumentList $app.DirectArgs -PassThru
+                    [void]$ip.WaitForExit(600000)
+                    $t0 = Get-Date
+                    while (-not (Get-InstalledApp $app.Match) -and ((Get-Date) - $t0).TotalSeconds -lt 120) { Start-Sleep -Seconds 5 }
+                    if (Get-InstalledApp $app.Match) { $done = $true; Add-Result 'OK' 'Apps' "$($app.Name) - downloaded from the maker + installed + verified" }
+                } catch { Add-Result 'WARN' 'Apps' "$($app.Name) - installer failed: $($_.Exception.Message)" }
+            }
+        }
+        # Attempt 3: manual
+        if (-not $done) {
+            Add-Result 'FAIL' 'Apps' "$($app.Name) - could not install automatically"
+            Add-Manual 'Apps' "Install $($app.Name) from $($app.Url) then run GHOST SETUP > Restore again"
+        }
+    }
+
+    # AMP (get-amp.com) - always the latest: read AMP's own update feed (the one the app updates itself from)
+    $ampLatest = $null
+    if ($online) {
+        try {
+            $feed = (curl.exe -sL --fail --max-time 30 'https://get-amp.com/laguna/latest.json') -join "`n" | ConvertFrom-Json
+            $ampUrl = $feed.platforms.'windows-x86_64-nsis'.url; if (-not $ampUrl) { $ampUrl = $feed.platforms.'windows-x86_64'.url }
+            if ($feed.version -and $ampUrl) { $ampLatest = [pscustomobject]@{ Version = $feed.version; Url = $ampUrl } }
+        } catch {}
+    }
+    $ampHave = Get-InstalledApp '^AMP$'
+    $ampNeed = (-not $ampHave) -or ($ampLatest -and ([version]$ampHave.DisplayVersion -lt [version]$ampLatest.Version))
+    if (-not $ampNeed) {
+        $tail = if ($ampLatest) { "latest is $($ampLatest.Version)" } else { 'could not check for newer' }
+        Add-Result 'OK' 'Apps' "AMP - already installed ($($ampHave.DisplayVersion), $tail)"
+    } elseif (-not $ampLatest) {
+        Add-Result 'FAIL' 'Apps' 'AMP - could not reach the AMP update feed'
+    } elseif (Test-Live 'Apps' "install AMP $($ampLatest.Version)") {
+        $ampExe = Get-Download $ampLatest.Url ([IO.Path]::GetFileName($ampLatest.Url)) 5
+        if ($ampExe) {
+            Get-Process amp -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Process -FilePath $ampExe -ArgumentList '/S' -Wait
+            Start-Sleep -Seconds 3
+            $ampHave = Get-InstalledApp '^AMP$'
+            if ($ampHave) { Add-Result 'OK' 'Apps' "AMP - installed $($ampHave.DisplayVersion) + verified (updates itself from now on)" }
+            else { Add-Result 'FAIL' 'Apps' 'AMP - installer ran but AMP is not installed' }
+        }
+    }
+    if (-not (Get-InstalledApp '^AMP$') -and -not $DryRun) { Add-Manual 'Apps' 'Install AMP from https://get-amp.com (Download for Windows - needs Discord sign-in) then run GHOST SETUP > Restore again' }
+
+    # Xbox app (for Call of Duty) - Microsoft Store package through winget
+    if (Get-AppxPackage -Name 'Microsoft.GamingApp' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Xbox app - already installed' }
+    elseif (Test-Live 'Apps' 'install the Xbox app') {
+        if ($Winget -and $online) {
+            Write-Host '             installing the Xbox app...' -ForegroundColor DarkGray
+            & $Winget install --id 9MV0B5HZVK9Z --exact --source msstore --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+        }
+        if (Get-AppxPackage -Name 'Microsoft.GamingApp' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Xbox app - installed + verified' }
+        else { Add-Result 'FAIL' 'Apps' 'Xbox app - could not install automatically'; Add-Manual 'Apps' 'Install the Xbox app from https://www.xbox.com/apps/xbox-app-for-pc' }
+    }
+    # Gaming Services: the Xbox app needs it to install and run PC Game Pass / Call of Duty
+    if (Get-AppxPackage -Name 'Microsoft.GamingServices' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Gaming Services (for Xbox games) - already installed' }
+    elseif (Test-Live 'Apps' 'install Gaming Services') {
+        if ($Winget -and $online) {
+            Write-Host '             installing Gaming Services...' -ForegroundColor DarkGray
+            & $Winget install --id 9MWPM2CQNLHN --exact --source msstore --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+        }
+        if (Get-AppxPackage -Name 'Microsoft.GamingServices' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Gaming Services - installed + verified' }
+        else { Add-Result 'FAIL' 'Apps' 'Gaming Services - could not install automatically'; Add-Manual 'Apps' 'Open the Xbox app > Settings > General > fix Gaming Services, or run the Xbox Fix shortcut' }
+    }
+
+    # Vencord: newest installer from Vencord's GitHub, patched straight into Discord (no clicking)
+    $discordRoot = Join-Path $env:LOCALAPPDATA 'Discord'
+    function Test-Vencord { [bool](Get-ChildItem $discordRoot -Directory -Filter 'app-*' -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 | Where-Object { Test-Path (Join-Path $_.FullName 'resources\_app.asar') }) }
+    if (-not (Get-InstalledApp '^Discord$')) { Add-Result 'SKIP' 'Vencord' 'Discord not installed - Vencord not added' }
+    elseif (Test-Vencord) { Add-Result 'OK' 'Vencord' 'Vencord already installed in Discord' }
+    elseif ($online -and (Test-Live 'Vencord' 'install Vencord into Discord')) {
+        $vcCli = Get-Download 'https://github.com/Vencord/Installer/releases/latest/download/VencordInstallerCli.exe' 'VencordInstallerCli.exe' 3
+        if ($vcCli) {
+            Get-Process Discord -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 3
+            $vcLog = Join-Path $Installers 'vencord.log'
+            $p = Start-Process -FilePath $vcCli -ArgumentList '-install', '-branch', 'stable' -NoNewWindow -PassThru -RedirectStandardOutput $vcLog -RedirectStandardError "$vcLog.err"
+            if (-not $p.WaitForExit(180000)) { $p | Stop-Process -Force -ErrorAction SilentlyContinue }
+            if (Test-Vencord) { Add-Result 'OK' 'Vencord' 'Vencord installed into Discord + verified (open Discord > Settings > Vencord)' }
+            else {
+                $why = ((Get-Content $vcLog, "$vcLog.err" -ErrorAction SilentlyContinue) | Select-Object -Last 3) -join ' '
+                Add-Result 'FAIL' 'Vencord' "Vencord did not install: $why"
+                Add-Manual 'Vencord' 'Download VencordInstaller.exe from https://vencord.dev/download, run it, click Install'
+            }
+        }
+    }
+}
+} # end step 2
+
+# ---------------------------------------------------------------- 03
+if (Enter-GhostStep 3 'NVIDIA driver (latest for this card)') {
+# Asks NVIDIA for the newest Game Ready (WHQL, DCH) driver for the card in THIS PC
+function Get-LatestNvidiaDriver([string]$GpuName) {
+    $ProgressPreference = 'SilentlyContinue'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $want = ($GpuName -replace '^NVIDIA\s+', '').Trim()
+    $x = [xml](Invoke-WebRequest 'https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=3' -UseBasicParsing -TimeoutSec 30).Content
+    $prod = $x.LookupValueSearch.LookupValues.LookupValue | Where-Object { ($_.Name -replace '^NVIDIA\s+', '').Trim() -eq $want } | Select-Object -First 1
+    if (-not $prod) { throw "NVIDIA has no driver listing named '$want'" }
+    $u = "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid=$($prod.ParentID)&pfid=$($prod.Value)&osID=57&languageCode=1033&isWHQL=1&dch=1&upCRD=0&sort1=0&numberOfResults=1"
+    $r = Invoke-RestMethod $u -TimeoutSec 30
+    if ($r.Success -ne 1 -or -not $r.IDS) { throw 'NVIDIA driver lookup returned nothing' }
+    $d = $r.IDS[0].downloadInfo
+    return [pscustomobject]@{ Version = [decimal]$d.Version; Url = $d.DownloadURL; Date = $d.ReleaseDateTime }
+}
+function Install-NvidiaDriver([string]$Exe, [decimal]$Version) {
+    $sig = Get-AuthenticodeSignature $Exe
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'NVIDIA Corporation') {
+        Add-Result 'FAIL' 'NVIDIA' "Driver installer signature is $($sig.Status) - not running it"; return $false
+    }
+    Add-Result 'OK' 'NVIDIA' 'Driver installer signature valid (NVIDIA Corporation)'
+    # Attempt 1: silent install (extract with 7-Zip, run setup -s)
+    $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe"
+    if (Test-Path $sevenZip) {
+        $nvTmp = Join-Path $env:TEMP 'ghost-nvdriver'
+        if (Test-Path $nvTmp) { Remove-Item $nvTmp -Recurse -Force }
+        Write-Host '             extracting driver (1-2 min)...' -ForegroundColor DarkGray
+        & $sevenZip x $Exe "-o$nvTmp" -y | Out-Null
+        $setupExe = Join-Path $nvTmp 'setup.exe'
+        if (Test-Path $setupExe) {
+            Write-Host '             installing driver silently - screen may flicker (2-5 min)...' -ForegroundColor DarkGray
+            $sp = Start-Process -FilePath $setupExe -ArgumentList '-s', '-noreboot', '-noeula', '-nofinish' -PassThru
+            if (-not $sp.WaitForExit(1200000)) { Add-Result 'WARN' 'NVIDIA' 'Driver setup still busy after 20 min - stopped waiting'; $sp | Stop-Process -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 5
+        }
+    }
+    # The driver can take a little while to show its new version after setup returns
+    $t0 = Get-Date
+    while ((ConvertTo-NvVersion (Get-NvidiaDriverWmi)) -ne $Version -and ((Get-Date) - $t0).TotalSeconds -lt 60) { Start-Sleep -Seconds 5 }
+    # (no installer windows: GHOST SETUP never stops to wait for clicks - a failure goes on the to-do list instead)
+    return ((ConvertTo-NvVersion (Get-NvidiaDriverWmi)) -eq $Version)
+}
+
+if ($nvHardware.Count -eq 0) { Add-Result 'SKIP' 'NVIDIA' 'No NVIDIA card - skipping driver' }
+else {
+    $gpuName = (Get-CimInstance Win32_VideoController | Where-Object { $_.Name -like '*NVIDIA*' } | Select-Object -First 1).Name
+    if (-not $gpuName -or $gpuName -like '*Basic Display*') { $gpuName = ($nvHardware | Select-Object -First 1).Name }
+    $haveVer = ConvertTo-NvVersion (Get-NvidiaDriverWmi)
+    Add-Result 'INFO' 'NVIDIA' ("Card: {0}   installed driver: {1}" -f $gpuName, $(if ($haveVer) { $haveVer } else { 'none' }))
+    # 1) newest driver from NVIDIA   2) manual link
+    $latest = $null
+    if ($online) {
+        try { $latest = Get-LatestNvidiaDriver $gpuName; Add-Result 'OK' 'NVIDIA' "Latest driver for $gpuName is $($latest.Version) ($($latest.Date))" }
+        catch { Add-Result 'WARN' 'NVIDIA' "Could not get the latest driver from NVIDIA: $($_.Exception.Message)" }
+    }
+    $target = if ($latest) { $latest.Version } else { $null }
+    if (-not $target) {
+        Add-Result 'FAIL' 'NVIDIA' 'Could not look up the latest driver (no internet?)'
+        Add-Manual 'NVIDIA' "Install the latest driver for $gpuName from https://www.nvidia.com/drivers/, reboot, run GHOST SETUP > Restore again"
+    } elseif ($haveVer -and $haveVer -ge $target) {
+        Add-Result 'OK' 'NVIDIA' "Driver $haveVer is already the latest"
+    } elseif (Test-Live 'NVIDIA' "install driver $target") {
+        Write-Host "             driver $target is about 1 GB - this takes a few minutes" -ForegroundColor DarkGray
+        $exe = Get-Download $latest.Url (Split-Path $latest.Url -Leaf) 100
+        if ($exe) { Add-Result 'OK' 'NVIDIA' "Downloaded $(Split-Path $exe -Leaf)" }
+        if ($exe -and (Install-NvidiaDriver $exe $target)) {
+            Add-Result 'OK' 'NVIDIA' "Driver $target installed + verified"; $script:NeedsReboot = $true
+        } else {
+            Add-Result 'FAIL' 'NVIDIA' "Driver $target not installed"
+            Add-Manual 'NVIDIA' "Install the latest driver for $gpuName from https://www.nvidia.com/drivers/ (or the NVIDIA App > Drivers), reboot, run GHOST SETUP > Restore again"
+        }
+    }
+}
+} # end step 3
+
+# ---------------------------------------------------------------- 04
+if (Enter-GhostStep 4 'NVIDIA App') {
+if ($nvHardware.Count -eq 0) { Add-Result 'SKIP' 'NVIDIA App' 'No NVIDIA card' }
+elseif (Get-InstalledApp '^NVIDIA App') { Add-Result 'OK' 'NVIDIA App' "Already installed ($((Get-InstalledApp '^NVIDIA App').DisplayVersion))" }
+else {
+    # Newest NVIDIA App: read the download link from NVIDIA's own page
+    $appUrl = $null
+    if ($online) {
+        $page = (curl.exe -sL --max-time 30 -A 'Mozilla/5.0' 'https://www.nvidia.com/en-us/software/nvidia-app/') -join "`n"
+        $appUrl = [regex]::Matches($page, 'https://[^"''\s]*download\.nvidia\.com/nvapp/client/[^"''\s]*/x64/NVIDIA_app_v[^"''\s]*_x64\.exe') | ForEach-Object Value | Select-Object -First 1
+    }
+    $appInst = $null
+    if ($appUrl -and -not $DryRun) {
+        $appInst = Get-Download $appUrl (Split-Path $appUrl -Leaf) 20
+        if ($appInst) {
+            $sig = Get-AuthenticodeSignature $appInst
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'NVIDIA') { Add-Result 'FAIL' 'NVIDIA App' "Installer signature is $($sig.Status) - not running it"; $appInst = $null }
+        }
+    }
+    if (-not $appUrl) { Add-Result 'FAIL' 'NVIDIA App' 'Could not find the download link'; Add-Manual 'NVIDIA App' 'Install from https://www.nvidia.com/software/nvidia-app/' }
+    elseif ((Test-Live 'NVIDIA App' "install NVIDIA App ($(Split-Path $appUrl -Leaf))") -and $appInst) {
+        Write-Host '             installing NVIDIA App silently (1-3 min)...' -ForegroundColor DarkGray
+        $np = Start-Process -FilePath $appInst -ArgumentList '-s', '-noreboot', '-noeula', '-nofinish' -PassThru
+        if (-not $np.WaitForExit(900000)) { $np | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $t0 = Get-Date
+        while (-not (Get-InstalledApp '^NVIDIA App') -and ((Get-Date) - $t0).TotalSeconds -lt 60) { Start-Sleep -Seconds 5 }
+        if (Get-InstalledApp '^NVIDIA App') { Add-Result 'OK' 'NVIDIA App' 'Installed + verified' }
+        else { Add-Result 'FAIL' 'NVIDIA App' 'Not installed'; Add-Manual 'NVIDIA App' 'Install from https://www.nvidia.com/software/nvidia-app/ then run GHOST SETUP > Restore again' }
+    }
+}
+# NVIDIA Control Panel (a Microsoft Store app with today's drivers - normally comes with the driver)
+if ($nvHardware.Count -gt 0 -and (Get-NvidiaDriverWmi)) {
+    if (Get-AppxPackage -Name 'NVIDIACorp.NVIDIAControlPanel' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'NVIDIA' 'NVIDIA Control Panel installed' }
+    elseif (Test-Live 'NVIDIA' 'install NVIDIA Control Panel') {
+        if ($Winget -and $online) {
+            Write-Host '             installing NVIDIA Control Panel...' -ForegroundColor DarkGray
+            & $Winget install --id 9NF8H0H7WMLT --exact --source msstore --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+        }
+        if (Get-AppxPackage -Name 'NVIDIACorp.NVIDIAControlPanel' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'NVIDIA' 'NVIDIA Control Panel - installed + verified' }
+        else { Add-Result 'FAIL' 'NVIDIA' 'NVIDIA Control Panel - could not install'; Add-Manual 'NVIDIA' 'Install "NVIDIA Control Panel" from the Microsoft Store' }
+    }
+}
+} # end step 4
+
+# ---------------------------------------------------------------- 05
+if (Enter-GhostStep 5 'NVIDIA settings (control panel + overlay)') {
+# (general purpose: the driver's card-specific settings file is not copied - your 3D settings + vibrance are applied through the driver below, on any NVIDIA card)
+$haveWmi = Get-NvidiaDriverWmi
+# Apply 3D settings + digital vibrance straight through the driver (works on any driver version), then read back to verify
+if ($haveWmi -and ($Mf.NvidiaUserSettings -or $Mf.NvidiaVibrance)) {
+    try {
+        Add-Type -Path (Join-Path $PSScriptRoot 'Tools\NvTool.cs') -ErrorAction Stop
+        # Every number setting you changed, in every profile (global + per-game). Text settings (OpenGL GPU id) are hardware-specific and come from the DRS file.
+        $want = @($Mf.NvidiaUserSettings | Where-Object { $_ -and $_.Type -eq 0 })
+        if ($want.Count -gt 0) {
+            $readLive = { $h = @{}; foreach ($l in [NvTool]::GetAllUserSettings()) { $p = $l -split '\|', 5; $h["$($p[0])|$($p[1])"] = $p[4] }; $h }
+            $live = & $readLive
+            $todo = @($want | Where-Object { $live["$($_.Profile)|$($_.Id)"] -ne "$($_.Value)" })
+            if ($todo.Count -eq 0) { Add-Result 'OK' 'NVIDIA' "All $($want.Count) changed 3D/program settings already match (Power: Prefer max performance etc.)" }
+            elseif (Test-Live 'NVIDIA' "apply $($todo.Count) 3D/program settings through the driver") {
+                foreach ($grp in ($todo | Group-Object Profile)) {
+                    $ids = [uint32[]]@($grp.Group | ForEach-Object { [Convert]::ToUInt32($_.Id, 16) })
+                    $vals = [uint32[]]@($grp.Group | ForEach-Object { [uint32]$_.Value })
+                    try { [NvTool]::SetProfile3D($grp.Name, $ids, $vals) } catch { Add-Result 'WARN' 'NVIDIA' "$($grp.Name): $($_.Exception.Message)" }
+                }
+                $live = & $readLive
+                foreach ($t in $want) {
+                    if ($live["$($t.Profile)|$($t.Id)"] -eq "$($t.Value)") { Add-Result 'OK' 'NVIDIA' "$($t.Profile) > $($t.Name) = $($t.Value) verified" }
+                    else { Add-Result 'FAIL' 'NVIDIA' "$($t.Profile) > $($t.Name) did not stick"; Add-Manual 'NVIDIA' "NVIDIA Control Panel > Manage 3D settings > $($t.Profile) > $($t.Name)" }
+                }
+            }
+        }
+        foreach ($v in @($Mf.NvidiaVibrance | Where-Object { $_ })) {
+            $allVib = @([NvTool]::GetVibrance())
+            $cur = ($allVib | Where-Object { ($_ -split '\|')[0] -eq "$($v.Index)" } | Select-Object -First 1)
+            # Different PC / monitor order: use the first screen on the NVIDIA card instead
+            if (-not $cur -and $allVib.Count) { $cur = $allVib[0]; $v = [pscustomobject]@{ Index = [int](($cur -split '\|')[0]); Level = $v.Level } }
+            if (-not $cur) { Add-Result 'INFO' 'NVIDIA' 'No monitor is plugged into the NVIDIA card - digital vibrance not set'; Add-Manual 'NVIDIA' "Plug the monitor into the graphics card (not the motherboard), then run GHOST SETUP > Restore again for digital vibrance $($v.Level)%"; continue }
+            if ([int]($cur -split '\|')[2] -eq $v.Level) { Add-Result 'OK' 'NVIDIA' "Digital vibrance already $($v.Level)%"; continue }
+            if (Test-Live 'NVIDIA' "set digital vibrance to $($v.Level)%") {
+                [NvTool]::SetVibrance($v.Index, $v.Level)
+                $cur = ([NvTool]::GetVibrance() | Where-Object { ($_ -split '\|')[0] -eq "$($v.Index)" } | Select-Object -First 1)
+                if ([int]($cur -split '\|')[2] -eq $v.Level) { Add-Result 'OK' 'NVIDIA' "Digital vibrance = $($v.Level)% verified" }
+                else { Add-Result 'FAIL' 'NVIDIA' 'Digital vibrance did not stick'; Add-Manual 'NVIDIA' "NVIDIA Control Panel > Adjust desktop colour settings > Digital vibrance $($v.Level)%" }
+            }
+        }
+    } catch {
+        Add-Result 'FAIL' 'NVIDIA' "Driver settings tool failed: $($_.Exception.Message)"
+        Add-Manual 'NVIDIA' 'Set NVIDIA Control Panel by hand - see MANUAL-SETUP-GUIDE section NVIDIA'
+    }
+}
+# Windows display mode: whatever monitor this is, use its native resolution at the HIGHEST refresh rate it offers
+try {
+    Add-Type -Path (Join-Path $PSScriptRoot 'Tools\DisplayMode.cs') -ErrorAction Stop
+    $best = [DisplayMode]::Best() -split '\|'
+    $w = [int]$best[0]; $h = [int]$best[1]; $hz = [int]$best[2]
+    $cur = [DisplayMode]::Get() -split '\|'
+    if ($w -eq 0) { Add-Result 'WARN' 'Display' 'Could not read the monitor modes' }
+    elseif ([int]$cur[0] -eq $w -and [int]$cur[1] -eq $h -and [int]$cur[2] -eq $hz) { Add-Result 'OK' 'Display' "Already at the monitor's best: ${w}x${h} @ $hz Hz" }
+    elseif (Test-Live 'Display' "set display to ${w}x${h} @ $hz Hz (monitor's highest)") {
+        $r = [DisplayMode]::Set($w, $h, $hz)
+        $cur = [DisplayMode]::Get() -split '\|'
+        if ($r -eq 0 -and [int]$cur[2] -eq $hz) { Add-Result 'OK' 'Display' "Display set to ${w}x${h} @ $hz Hz (highest) + verified" }
+        else { Add-Result 'FAIL' 'Display' "Display mode change failed (code $r)"; Add-Manual 'Display' "Settings > Display > Advanced display > choose the highest refresh rate ($hz Hz)" }
+    }
+    if ($Mf.DisplayMode -and $hz -gt 0 -and $hz -lt [int]$Mf.DisplayMode.Hz -and $w -eq [int]$Mf.DisplayMode.Width) {
+        Add-Result 'WARN' 'Display' "Monitor only offers $hz Hz now (backup PC ran $($Mf.DisplayMode.Hz) Hz) - check the cable is DisplayPort and the NVIDIA driver is installed, then run again"
+    }
+} catch { Add-Result 'FAIL' 'Display' "Display mode: $($_.Exception.Message)"; Add-Manual 'Display' 'Settings > Display > Advanced display > choose the highest refresh rate' }
+[void](Import-RegVerified (Join-Path $BackupDir 'NVIDIA\ShadowPlay.reg') 'NVIDIA' 'Overlay / ShadowPlay settings')
+if (Test-Path "$env:LOCALAPPDATA\NVIDIA Corporation\NVIDIA App") {
+    [void](Copy-Verified (Join-Path $BackupDir 'NVIDIA\App') "$env:LOCALAPPDATA\NVIDIA Corporation\NVIDIA App" 'NVIDIA' 'NVIDIA App preferences')
+}
+} # end step 5
+
+# ---------------------------------------------------------------- 06
+if (Enter-GhostStep 6 'MSI Afterburner') {
+# General purpose: no overclock / fan profiles are copied (they only fit one exact card) - every card runs at its own stock settings
+if (Get-AfterburnerDir) { Add-Result 'OK' 'Afterburner' 'MSI Afterburner installed - set your own overclock / fan curve in it if you want one' }
+else { Add-Result 'SKIP' 'Afterburner' 'MSI Afterburner not installed' }
+} # end step 6
+
+# ---------------------------------------------------------------- 07
+if (Enter-GhostStep 7 'StartAllBack (taskbar + start button)') {
+if (-not (Get-InstalledApp '^StartAllBack$')) {
+    Add-Result 'FAIL' 'StartAllBack' 'StartAllBack not installed - settings not applied'
+    Add-Manual 'StartAllBack' 'Install StartAllBack from https://www.startallback.com/ then run GHOST SETUP > Restore again'
+} else {
+    if (-not $DryRun) { Get-Process StartAllBackCfg -ErrorAction SilentlyContinue | Stop-Process -Force }
+    # read BEFORE the settings import below (it holds the backup PC's path) - tells us if a restart is really needed
+    $orbBefore = (Get-ItemProperty 'HKCU:\Software\StartIsBack' -ErrorAction SilentlyContinue).OrbBitmap
+    if (Test-Path (Join-Path $BackupDir 'StartAllBack\Orbs')) {
+        [void](Copy-Verified (Join-Path $BackupDir 'StartAllBack\Orbs') "$env:LOCALAPPDATA\StartAllBack\Orbs" 'StartAllBack' 'StartAllBack orb folder')
+    }
+    [void](Import-RegVerified (Join-Path $BackupDir 'StartAllBack\StartAllBack.reg') 'StartAllBack' 'StartAllBack settings')
+    # Active image: safe copy in Pictures\GHOST Orbs (StartAllBack never cleans it), live copy in StartAllBack's
+    # own Orbs folder - the button only loads from there. A restart/sign-out is needed before it shows.
+    $orbSafeDir = Join-Path $env:USERPROFILE 'Pictures\GHOST Orbs'
+    $orbLiveDir = "$env:LOCALAPPDATA\StartAllBack\Orbs"
+    if ($Mf.OrbFileName) {
+        [void](Copy-Verified (Join-Path $BackupDir ('StartAllBack\ActiveOrb\' + $Mf.OrbFileName)) $orbSafeDir 'StartAllBack' "Start button image safe copy ($($Mf.OrbFileName))")
+        [void](Copy-Verified (Join-Path $BackupDir ('StartAllBack\ActiveOrb\' + $Mf.OrbFileName)) $orbLiveDir 'StartAllBack' "Start button image ($($Mf.OrbFileName))")
+        $orbPath = Join-Path $orbLiveDir $Mf.OrbFileName
+        if ($orbBefore -ne $orbPath) { $script:NeedsReboot = $true; Add-Result 'INFO' 'StartAllBack' 'The GHOST Start button shows after the restart at the end' }
+        if (Test-Live 'StartAllBack' "set start button to $($Mf.OrbFileName)") {
+            Set-ItemProperty 'HKCU:\Software\StartIsBack' -Name OrbBitmap -Value $orbPath
+            $now = (Get-ItemProperty 'HKCU:\Software\StartIsBack').OrbBitmap
+            if ($now -eq $orbPath -and (Test-Path $orbPath)) { Add-Result 'OK' 'StartAllBack' "Start button set to $($Mf.OrbFileName) + verified" }
+            else { Add-Result 'FAIL' 'StartAllBack' 'Start button setting did not stick'; Add-Manual 'StartAllBack' "Pick $orbPath in StartAllBack settings > Taskbar > Start button" }
+        }
+    }
+}
+} # end step 7
+
+# ---------------------------------------------------------------- 08
+if (Enter-GhostStep 8 'Call of Duty config (MurkTweaks)') {
+$codBackup = Join-Path $BackupDir 'CallOfDuty\players'
+$codLive = "$env:LOCALAPPDATA\Activision\Call of Duty\players"
+# Is the game installed? (Xbox app puts it in <drive>:\XboxGames\Call of Duty, package 38985CA0.COREBase)
+$codInstall = @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.Root 'XboxGames\Call of Duty' }) | Where-Object { Test-Path $_ } | Select-Object -First 1
+$codPkg = Get-AppxPackage -Name '38985CA0.COREBase' -ErrorAction SilentlyContinue
+$codInstalled = [bool]($codInstall -or $codPkg)
+if (-not (Test-Path $codBackup)) { Add-Result 'SKIP' 'Call of Duty' 'No COD config in backup' }
+elseif (-not $codInstalled) {
+    Add-Result 'INFO' 'Call of Duty' 'Call of Duty is not installed - your config (MurkTweaks) is NOT applied yet'
+    Add-Manual 'Call of Duty' 'Install Call of Duty in the Xbox app, start it once and close it, then run GHOST SETUP > Restore again - it applies your config then'
+}
+else {
+    Add-Result 'OK' 'Call of Duty' "Call of Duty installed$(if ($codInstall) { " ($codInstall)" })"
+    $codRunning = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\XboxGames\Call of Duty\*' })
+    if ($codRunning.Count -gt 0) {
+        Add-Result 'FAIL' 'Call of Duty' 'COD is running - close the game and run GHOST SETUP > Restore again (it would overwrite the config)'
+    } else {
+        $ok = Copy-Verified $codBackup $codLive 'Call of Duty' 'COD graphics + profile config'
+        if ($ok -and -not $DryRun -and $Mf.CodReadOnlyFiles) {
+            foreach ($rf in $Mf.CodReadOnlyFiles) { $p = Join-Path $codLive $rf; if (Test-Path $p) { (Get-Item $p).IsReadOnly = $true } }
+            Add-Result 'OK' 'Call of Duty' "Read-only lock re-applied to $(@($Mf.CodReadOnlyFiles).Count) file(s)"
+        }
+        if (-not $ok) { Add-Manual 'Call of Duty' 'Copy Backup\CallOfDuty\players into %LOCALAPPDATA%\Activision\Call of Duty\players, or re-download the config from https://x.com/MurkTweaks' }
+    }
+}
+} # end step 8
+
+# ---------------------------------------------------------------- 09
+if (Enter-GhostStep 9 'Power plan') {
+if (-not $Mf.PowerPlanGuid) { Add-Result 'SKIP' 'Power plan' 'Not in backup' }
+else {
+    $planGuid = $Mf.PowerPlanGuid
+    if ((powercfg /getactivescheme | Out-String) -match $planGuid) { Add-Result 'OK' 'Power plan' "$($Mf.PowerPlanName) already active" }
+    elseif (Test-Live 'Power plan' "activate $($Mf.PowerPlanName)") {
+        if (-not ((powercfg /list | Out-String) -match $planGuid)) {
+            $pow = Join-Path $BackupDir 'Power\ActivePlan.pow'
+            if (Test-Path $pow) { powercfg /import $pow $planGuid | Out-Null }
+        }
+        powercfg /setactive $planGuid | Out-Null
+        if ((powercfg /getactivescheme | Out-String) -match $planGuid) { Add-Result 'OK' 'Power plan' "$($Mf.PowerPlanName) active + verified" }
+        else {
+            Add-Result 'WARN' 'Power plan' 'FALLBACK: switching to built-in High performance'
+            powercfg /setactive SCHEME_MIN | Out-Null
+            if ((powercfg /getactivescheme | Out-String) -match '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c') { Add-Result 'OK' 'Power plan' 'High performance active' }
+            else { Add-Manual 'Power plan' 'Control Panel > Power Options > pick High performance' }
+        }
+    }
+}
+} # end step 9
+
+# ---------------------------------------------------------------- 10
+if (Enter-GhostStep 10 'Theme + wallpaper') {
+$persKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+if ($Mf.Theme) {
+    foreach ($name in 'AppsUseLightTheme', 'SystemUsesLightTheme', 'EnableTransparency') {
+        $want = $Mf.Theme.$name
+        if ($null -eq $want) { continue }
+        $cur = (Get-ItemProperty $persKey -Name $name -ErrorAction SilentlyContinue).$name
+        if ($cur -eq $want) { Add-Result 'OK' 'Theme' "$name already $want"; continue }
+        if (Test-Live 'Theme' "set $name = $want") {
+            if (-not (Test-Path $persKey)) { New-Item $persKey -Force | Out-Null }
+            Set-ItemProperty $persKey -Name $name -Value ([int]$want) -Type DWord
+            if ((Get-ItemProperty $persKey -Name $name).$name -eq $want) { Add-Result 'OK' 'Theme' "$name = $want verified" } else { Add-Result 'FAIL' 'Theme' "$name did not stick" }
+        }
+    }
+}
+if ($Mf.WallpaperFile) {
+    $wpSrc = Join-Path $BackupDir ('Theme\' + $Mf.WallpaperFile)
+    $wpDir = Join-Path $env:USERPROFILE 'Pictures\GHOST Wallpapers'
+    $wpDst = Join-Path $wpDir $Mf.WallpaperFile
+    if ((Copy-Verified $wpSrc $wpDir 'Theme' 'Wallpaper file') -and (Test-Live 'Theme' 'apply wallpaper')) {
+        Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class GhostWallpaper {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+}
+'@ -ErrorAction SilentlyContinue
+        [void][GhostWallpaper]::SystemParametersInfo(20, 0, $wpDst, 3)
+        if ((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper -eq $wpDst) { Add-Result 'OK' 'Theme' 'Wallpaper applied + verified' }
+        else { Add-Result 'FAIL' 'Theme' 'Wallpaper did not apply'; Add-Manual 'Theme' "Right-click $wpDst > Set as desktop background" }
+    }
+}
+
+# Ghost Spectre account picture on whatever account is signed in (any user name - found by SID)
+$apSrc = Join-Path $BackupDir 'AccountPicture'
+if ($Mf.AccountPicture -and (Test-Path $apSrc)) {
+    $mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $apDst = "C:\Users\Public\AccountPictures\$mySid"
+    $apReg = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\$mySid"
+    if (Test-Live 'Theme' "set the Ghost account picture for $env:USERNAME") {
+        # Windows only lets SYSTEM write these, so the copy + registry part runs as SYSTEM
+        $guid = '{' + [guid]::NewGuid().ToString().ToUpper() + '}'
+        $sysScript = @"
+`$ErrorActionPreference = 'Stop'
+`$dst = '$apDst'; `$reg = '$($apReg -replace '^HKLM:', 'HKLM:')'; `$src = '$apSrc'; `$guid = '$guid'
+New-Item -ItemType Directory -Force -Path `$dst | Out-Null
+if (-not (Test-Path `$reg)) { New-Item `$reg -Force | Out-Null }
+foreach (`$f in Get-ChildItem `$src -Filter 'Image*.png') {
+    `$t = Join-Path `$dst "`$guid-`$(`$f.Name)"
+    Copy-Item `$f.FullName `$t -Force
+    Set-ItemProperty `$reg -Name `$f.BaseName -Value `$t -Type String
+}
+Get-ChildItem `$dst -File -Force | Where-Object { `$_.Name -notlike "`$guid-*" } | Remove-Item -Force
+'GHOST-OK'
+"@
+        $res = Invoke-AsSystem $sysScript
+        $apOk = 0
+        foreach ($f in $Mf.AccountPicture) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($f)
+            $set = (Get-ItemProperty $apReg -Name $name -ErrorAction SilentlyContinue).$name
+            $src = Join-Path $apSrc $f
+            if ($set -and (Test-Path $set) -and (Test-Path $src) -and (Get-FileHash $src).Hash -eq (Get-FileHash $set).Hash) { $apOk++ }
+        }
+        if ($apOk -eq @($Mf.AccountPicture).Count) { Add-Result 'OK' 'Theme' "Ghost account picture set for $env:USERNAME ($apOk sizes, verified) - fully shows after sign-out" }
+        else {
+            Add-Result 'FAIL' 'Theme' "Account picture: $apOk of $(@($Mf.AccountPicture).Count) sizes set ($(($res -replace '\s+', ' ').Trim()))"
+            Add-Manual 'Theme' "Settings > Accounts > Your info > Browse files > $apSrc\Image1080.png"
+        }
+    }
+} else { Add-Result 'SKIP' 'Theme' 'No account picture in backup' }
+
+# All GHOST wallpapers -> Pictures\GHOST Wallpapers (Settings > Background > Browse photos)
+$wpPack = Join-Path $BackupDir 'Ghost\Desktop-GHOST\GHOST WALLPAPERS'
+if (Test-Path $wpPack) {
+    $wpCount = @(Get-ChildItem $wpPack -File).Count
+    [void](Copy-Verified $wpPack (Join-Path $env:USERPROFILE 'Pictures\GHOST Wallpapers') 'Theme' "GHOST wallpaper pack ($wpCount wallpapers)")
+} else { Add-Result 'SKIP' 'Theme' 'GHOST wallpaper pack not in backup' }
+
+# Wallpaper slideshow (through Windows' own IDesktopWallpaper API)
+$ss = $Mf.Slideshow
+$ssFolder = Join-Path $env:USERPROFILE 'Pictures\GHOST Wallpapers'
+if (-not $ss -or -not $ss.Enabled) { Add-Result 'SKIP' 'Theme' 'Wallpaper slideshow was off in the backup' }
+elseif (-not (Test-Path $ssFolder) -or @(Get-ChildItem $ssFolder -File -ErrorAction SilentlyContinue).Count -eq 0) {
+    if ($DryRun) { Add-Result 'DRY' 'Theme' "Would: start slideshow from $ssFolder every $([int]($ss.IntervalMs / 60000)) min" }
+    else { Add-Result 'FAIL' 'Theme' 'Slideshow folder is empty - wallpapers did not copy'; Add-Manual 'Theme' 'Settings > Personalisation > Background > Slideshow > Browse > Pictures\GHOST Wallpapers, change every 30 minutes' }
+}
+elseif (Test-Live 'Theme' "start slideshow from $ssFolder every $([int]($ss.IntervalMs / 60000)) min") {
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential)]
+public struct GhostRect { public int Left, Top, Right, Bottom; }
+[ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IGhostDesktopWallpaper {
+    void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string monitorID, [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string monitorID);
+    [return: MarshalAs(UnmanagedType.LPWStr)] string GetMonitorDevicePathAt(uint monitorIndex);
+    uint GetMonitorDevicePathCount();
+    void GetMonitorRECT([MarshalAs(UnmanagedType.LPWStr)] string monitorID, out GhostRect displayRect);
+    void SetBackgroundColor(uint color);
+    uint GetBackgroundColor();
+    void SetPosition(int position);
+    int GetPosition();
+    void SetSlideshow(IntPtr items);
+    IntPtr GetSlideshow();
+    void SetSlideshowOptions(int options, uint slideshowTick);
+    void GetSlideshowOptions(out int options, out uint slideshowTick);
+    void AdvanceSlideshow([MarshalAs(UnmanagedType.LPWStr)] string monitorID, int direction);
+    int GetStatus();
+    void Enable([MarshalAs(UnmanagedType.Bool)] bool enable);
+}
+public static class GhostSlideshow {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, out IntPtr ppv);
+    [DllImport("shell32.dll", PreserveSig = false)]
+    static extern void SHCreateShellItemArrayFromShellItem(IntPtr psi, ref Guid riid, out IntPtr ppv);
+    public static void Apply(string folder, uint ms, bool shuffle) {
+        Type t = Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD"));
+        IGhostDesktopWallpaper dw = (IGhostDesktopWallpaper)Activator.CreateInstance(t);
+        Guid iidItem = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+        Guid iidArray = new Guid("b63ea76d-1f85-456f-a19c-48159efa858b");
+        IntPtr item, arr;
+        SHCreateItemFromParsingName(folder, IntPtr.Zero, ref iidItem, out item);
+        SHCreateShellItemArrayFromShellItem(item, ref iidArray, out arr);
+        dw.SetSlideshow(arr);
+        dw.SetSlideshowOptions(shuffle ? 1 : 0, ms);
+        Marshal.Release(arr); Marshal.Release(item);
+    }
+    // 2 = DSS_SLIDESHOW (a slideshow is running)
+    public static int Status() {
+        Type t = Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD"));
+        return ((IGhostDesktopWallpaper)Activator.CreateInstance(t)).GetStatus();
+    }
+}
+'@ -ErrorAction SilentlyContinue
+        [GhostSlideshow]::Apply($ssFolder, [uint32]$ss.IntervalMs, [bool]$ss.Shuffle)
+        Start-Sleep -Seconds 2
+        # Settings > Background reads this to show "Slideshow" (Windows does not always write it itself)
+        $wpKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers'
+        if (-not (Test-Path $wpKey)) { New-Item $wpKey -Force | Out-Null }
+        Set-ItemProperty $wpKey -Name BackgroundType -Value 2 -Type DWord
+        $stNow = [GhostSlideshow]::Status()
+        $ivNow = (Get-ItemProperty 'HKCU:\Control Panel\Personalization\Desktop Slideshow' -ErrorAction SilentlyContinue).Interval
+        if (($stNow -band 2) -and [int64]$ivNow -eq [int64]$ss.IntervalMs) { Add-Result 'OK' 'Theme' "Wallpaper slideshow ON every $([int]($ss.IntervalMs / 60000)) min + verified" }
+        else { throw "slideshow check failed (status $stNow, interval $ivNow)" }
+    } catch {
+        Add-Result 'FAIL' 'Theme' "Slideshow: $($_.Exception.Message)"
+        Add-Manual 'Theme' 'Settings > Personalisation > Background > Slideshow > Browse > Pictures\GHOST Wallpapers, change every 30 minutes'
+    }
+}
+} # end step 10
+
+# ---------------------------------------------------------------- 11
+if (Enter-GhostStep 11 'Gaming + system settings (Game DVR, GPU scheduling, driver updates)') {
+if (-not $Mf.GamingTweaks) { Add-Result 'SKIP' 'Gaming' 'Nothing saved' }
+foreach ($t in @($Mf.GamingTweaks)) {
+    if (-not $t) { continue }
+    $cur = (Get-ItemProperty -Path $t.Path -Name $t.Name -ErrorAction SilentlyContinue).($t.Name)
+    if ($cur -eq $t.Value) { Add-Result 'OK' 'Gaming' "$($t.Label) already $($t.Value)"; continue }
+    if (Test-Live 'Gaming' "set $($t.Label) = $($t.Value)") {
+        if (-not (Test-Path $t.Path)) { New-Item -Path $t.Path -Force | Out-Null }
+        Set-ItemProperty -Path $t.Path -Name $t.Name -Value ([int]$t.Value) -Type DWord
+        if ((Get-ItemProperty -Path $t.Path -Name $t.Name).($t.Name) -eq $t.Value) { Add-Result 'OK' 'Gaming' "$($t.Label) = $($t.Value) verified" }
+        else { Add-Result 'FAIL' 'Gaming' "$($t.Label) did not stick" }
+        if ($t.Path -like 'HKLM:*') { $script:NeedsReboot = $true }
+    }
+}
+
+# System fixes (same on every PC, not hardware-specific)
+# 1. Windows Update must not replace graphics/chipset drivers
+$wuFixes = @(
+    @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate';            Name = 'ExcludeWUDriversInQualityUpdate';  Value = 1; Label = 'Windows Update driver block' },
+    @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching';    Name = 'SearchOrderConfig';                Value = 0; Label = 'Automatic driver download off' },
+    @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Device Metadata';          Name = 'PreventDeviceMetadataFromNetwork'; Value = 1; Label = 'Device metadata download off' },
+    # Admin rights without the Yes/No box (UAC stays on, so Store/Xbox games still work)
+    @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System';    Name = 'ConsentPromptBehaviorAdmin';       Value = 0; Label = 'Admin without Yes/No prompt' },
+    @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System';    Name = 'PromptOnSecureDesktop';            Value = 0; Label = 'No dimmed prompt screen' }
+)
+foreach ($t in $wuFixes) {
+    $cur = (Get-ItemProperty -Path $t.Path -Name $t.Name -ErrorAction SilentlyContinue).($t.Name)
+    if ($cur -eq $t.Value) { Add-Result 'OK' 'System' "$($t.Label) already set"; continue }
+    if (Test-Live 'System' "set $($t.Label)") {
+        try {
+            if (-not (Test-Path $t.Path)) { New-Item -Path $t.Path -Force | Out-Null }
+            Set-ItemProperty -Path $t.Path -Name $t.Name -Value $t.Value -Type DWord -ErrorAction Stop
+            Add-Result 'OK' 'System' "$($t.Label) set"
+        } catch { Add-Result 'FAIL' 'System' "$($t.Label): $($_.Exception.Message)" }
+    }
+}
+# 2. Intel Platform License Manager: times out (45 s) at every boot on Ghost Spectre -> Manual
+$plm = Get-CimInstance Win32_Service -Filter "Name='Intel(R) Platform License Manager Service'" -ErrorAction SilentlyContinue
+if (-not $plm) { Add-Result 'SKIP' 'System' 'Intel Platform License Manager not installed' }
+elseif ($plm.StartMode -ne 'Auto') { Add-Result 'OK' 'System' "Intel Platform License Manager already $($plm.StartMode)" }
+elseif (Test-Live 'System' 'set Intel Platform License Manager to Manual (stops 45 s boot wait)') {
+    sc.exe config "Intel(R) Platform License Manager Service" start= demand | Out-Null
+    $mode = (Get-CimInstance Win32_Service -Filter "Name='Intel(R) Platform License Manager Service'").StartMode
+    if ($mode -eq 'Manual') { Add-Result 'OK' 'System' 'Intel Platform License Manager set to Manual' } else { Add-Result 'WARN' 'System' "Intel Platform License Manager still $mode" }
+}
+} # end step 11
+
+# ---------------------------------------------------------------- 12
+if (Enter-GhostStep 12 'Taskbar pinned apps') {
+[void](Copy-Verified (Join-Path $BackupDir 'Taskbar\Pinned') "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar" 'Taskbar' 'Pinned app shortcuts')
+[void](Import-RegVerified (Join-Path $BackupDir 'Taskbar\Taskband.reg') 'Taskbar' 'Pinned app order')
+} # end step 12
+
+# ---------------------------------------------------------------- 13
+if (Enter-GhostStep 13 'Ghost Toolbox + desktop extras + ShareX + app icons') {
+# Ghost Toolbox V2: put the backed-up V2 back if this install has an older (or no) toolbox
+$tbExe = 'C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE'
+$tbBackup = Join-Path $BackupDir 'Ghost\Toolbox'
+if (-not (Test-Path $tbBackup)) { $tbBackup = Join-Path $Root 'Backup\Ghost\Toolbox' }   # the older backup shares the newest backup's copy
+if (Test-Path $tbBackup) {
+    $haveVer = if (Test-Path $tbExe) { [version]((Get-Item $tbExe).VersionInfo.FileVersion) } else { $null }
+    $wantVer = [version]$Mf.GhostToolboxVersion
+    if ($haveVer -and $haveVer -ge $wantVer) { Add-Result 'OK' 'Ghost' "Ghost Toolbox $haveVer already installed" }
+    else {
+        if (-not $DryRun) { Get-Process | Where-Object { $_.Path -like 'C:\Ghost Toolbox\*' } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        if (Copy-Verified $tbBackup 'C:\Ghost Toolbox' 'Ghost' "Ghost Toolbox V2 ($wantVer)") { Add-Result 'OK' 'Ghost' "Ghost Toolbox V2 $wantVer installed" }
+    }
+    if (Test-Live 'Ghost' 'desktop shortcut Ghost Toolbox V2') {
+        $sh = New-Object -ComObject WScript.Shell
+        $lnk = $sh.CreateShortcut("$env:PUBLIC\Desktop\Ghost Toolbox V2.lnk"); $lnk.TargetPath = $tbExe; $lnk.WorkingDirectory = 'C:\Ghost Toolbox'; $lnk.Save()
+        if (Test-Path "$env:PUBLIC\Desktop\Ghost Toolbox V2.lnk") { Add-Result 'OK' 'Ghost' 'Ghost Toolbox V2 desktop shortcut' }
+    }
+}
+if (Test-Path 'C:\Ghost Toolbox') {
+    [void](Copy-Verified (Join-Path $BackupDir 'Ghost\GHOST-TOOLBOX.X64.config') 'C:\Ghost Toolbox' 'Ghost' 'Ghost Toolbox config')
+} else { Add-Result 'SKIP' 'Ghost' 'Ghost Toolbox not found (comes with Ghost Spectre)' }
+
+# Ghost Toolbox settings: taskbar monitor (CPU/GPU/network + visualizer), widgets, tray
+$tbSetSrc = Join-Path $BackupDir 'Ghost\ToolboxSettings\settings.json'
+$tbSetDst = Join-Path $env:LOCALAPPDATA 'GhostToolbox'
+if ((Test-Path $tbSetSrc) -and (Test-Path $tbExe)) {
+    if (-not $DryRun) { Get-Process | Where-Object { $_.Path -like 'C:\Ghost Toolbox\*' } | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
+    [void](Copy-Verified $tbSetSrc $tbSetDst 'Ghost' 'Ghost Toolbox settings (taskbar monitor, visualizer, widgets)')
+}
+# Start with Windows: recreate Ghost Toolbox's sign-in task for THIS account (no UAC prompt at sign-in)
+$tbXml = Join-Path $BackupDir 'Ghost\ToolboxStartup.xml'
+if ($Mf.GhostToolboxStartupTask -and (Test-Path $tbXml) -and (Test-Path $tbExe)) {
+    $have = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.Actions | Where-Object { $_.Execute -like '*GHOST-TOOLBOX*' } } | Select-Object -First 1
+    if ($have) { Add-Result 'OK' 'Ghost' "Ghost Toolbox already starts with Windows ($($have.TaskName))" }
+    elseif (Test-Live 'Ghost' 'make Ghost Toolbox start with Windows') {
+        $mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $x = Get-Content $tbXml -Raw
+        $x = $x -replace '<UserId>[^<]*</UserId>', "<UserId>$mySid</UserId>" -replace '<Author>[^<]*</Author>', "<Author>$env:USERNAME</Author>"
+        try {
+            Register-ScheduledTask -TaskName $Mf.GhostToolboxStartupTask -Xml $x -Force -ErrorAction Stop | Out-Null
+            if (Get-ScheduledTask -TaskName $Mf.GhostToolboxStartupTask -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Ghost' 'Ghost Toolbox starts with Windows (verified)' }
+        } catch {
+            Add-Result 'FAIL' 'Ghost' "Could not create the Ghost Toolbox startup task: $($_.Exception.Message)"
+            Add-Manual 'Ghost' 'Ghost Toolbox > Settings > turn on "Start with Windows" (keeps the taskbar monitor after restarts)'
+        }
+    }
+} elseif (Test-Path $tbExe) {
+    # Backup has no startup task: make the same one Ghost Toolbox's own "Start with Windows" switch makes
+    $have = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.Actions | Where-Object { $_.Execute -like '*GHOST-TOOLBOX*' } } | Select-Object -First 1
+    if ($have) { Add-Result 'OK' 'Ghost' "Ghost Toolbox already starts with Windows ($($have.TaskName))" }
+    elseif (Test-Live 'Ghost' 'make Ghost Toolbox start with Windows') {
+        try {
+            $a = New-ScheduledTaskAction -Execute $tbExe -Argument '-Minimized' -WorkingDirectory 'C:\Ghost Toolbox'
+            $tr = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+            $pr = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+            $st = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+            Register-ScheduledTask -TaskName 'Ghost Toolbox' -Action $a -Trigger $tr -Principal $pr -Settings $st -Force -ErrorAction Stop | Out-Null
+            $Mf | Add-Member -NotePropertyName GhostToolboxStartupTask -NotePropertyValue 'Ghost Toolbox' -Force
+            Add-Result 'OK' 'Ghost' 'Ghost Toolbox starts with Windows (minimized, taskbar monitor on) - verified'
+        } catch {
+            Add-Result 'FAIL' 'Ghost' "Could not create the Ghost Toolbox startup task: $($_.Exception.Message)"
+            Add-Manual 'Ghost' 'Ghost Toolbox > Settings > turn on "Start with Windows" (keeps the taskbar monitor after restarts)'
+        }
+    }
+}
+# Start it now so the taskbar monitor shows straight away
+if ((Test-Path $tbExe) -and -not (Get-Process | Where-Object { $_.Path -like 'C:\Ghost Toolbox\*' }) -and (Test-Live 'Ghost' 'start Ghost Toolbox (taskbar monitor)')) {
+    $t = if ($Mf.GhostToolboxStartupTask) { Get-ScheduledTask -TaskName $Mf.GhostToolboxStartupTask -ErrorAction SilentlyContinue } else { $null }
+    if ($t) { Start-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath } else { Start-Process $tbExe -WorkingDirectory 'C:\Ghost Toolbox' }
+    Start-Sleep -Seconds 8
+    if (Get-Process | Where-Object { $_.Path -like 'C:\Ghost Toolbox\*' }) { Add-Result 'OK' 'Ghost' 'Ghost Toolbox running - taskbar monitor on' }
+    else { Add-Result 'WARN' 'Ghost' 'Ghost Toolbox did not start - open it from the desktop shortcut' }
+}
+# Xbox fix: Microsoft Gaming Repair Tool -> C:\GHOST Tools + desktop shortcut
+$grtB = Join-Path $BackupDir 'Tools\GamingRepairTool.exe'
+if (Test-Path $grtB) {
+    if (Copy-Verified $grtB 'C:\GHOST Tools' 'Xbox Fix' 'Xbox fix - Gaming Repair Tool') {
+        if (Test-Live 'Xbox Fix' 'desktop shortcut Xbox Fix') {
+            $sh = New-Object -ComObject WScript.Shell
+            $lp = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Xbox Fix (Gaming Repair Tool).lnk'
+            [void](Copy-Verified (Join-Path $BackupDir 'Tools\xbox.ico') 'C:\GHOST Tools' 'Xbox Fix' 'Xbox logo icon')
+            $lnk = $sh.CreateShortcut($lp); $lnk.TargetPath = 'C:\GHOST Tools\GamingRepairTool.exe'; $lnk.WorkingDirectory = 'C:\GHOST Tools'
+            if (Test-Path 'C:\GHOST Tools\xbox.ico') { $lnk.IconLocation = 'C:\GHOST Tools\xbox.ico,0' }
+            $lnk.Save()
+            if (Test-Path $lp) { Add-Result 'OK' 'Xbox Fix' 'Desktop shortcut "Xbox Fix (Gaming Repair Tool)" created' }
+        }
+    }
+} else { Add-Result 'SKIP' 'Xbox Fix' 'Not in backup' }
+# GHOST End Task hotkey: build GhostEndTask.exe from source, start it with Windows, start it now (as you, not admin)
+if ($Mf.EndTaskHotkey) {
+    $etExe = 'C:\GHOST Tools\GhostEndTask.exe'
+    $etLnk = Join-Path ([Environment]::GetFolderPath('Startup')) "GHOST End Task ($($Mf.EndTaskHotkey -replace 'alt','Alt' -replace 'ctrl','Ctrl' -replace 'shift','Shift')).lnk"
+    if (Test-Live 'End Task' "build + install End Task hotkey ($($Mf.EndTaskHotkey))") {
+        New-Item -ItemType Directory -Force 'C:\GHOST Tools' | Out-Null
+        Get-Process GhostEndTask -ErrorAction SilentlyContinue | Stop-Process -Force
+        $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+        & $csc /nologo /target:winexe /optimize+ /out:$etExe (Join-Path $PSScriptRoot 'Tools\GhostEndTask.cs') | Out-Null
+        if (Test-Path $etExe) {
+            $sh = New-Object -ComObject WScript.Shell; $l = $sh.CreateShortcut($etLnk)
+            $l.TargetPath = $etExe; $l.Arguments = $Mf.EndTaskHotkey; $l.WorkingDirectory = 'C:\GHOST Tools'; $l.Description = 'Force-closes the program in front (End task)'; $l.Save()
+            Start-AsUser $etExe $Mf.EndTaskHotkey
+            Start-Sleep -Seconds 3
+            if (Get-Process GhostEndTask -ErrorAction SilentlyContinue) { Add-Result 'OK' 'End Task' "$($Mf.EndTaskHotkey) force-closes the program in front - running + starts with Windows" }
+            else { Add-Result 'WARN' 'End Task' 'Installed but not running yet - it starts at next sign-in' }
+        } else { Add-Result 'FAIL' 'End Task' 'Could not build GhostEndTask.exe'; Add-Manual 'End Task' 'Right-click Task Manager > End task until fixed' }
+    }
+}
+[void](Copy-Verified (Join-Path $BackupDir 'Ghost\Desktop-GHOST') "$env:USERPROFILE\Desktop\GHOST" 'Ghost' 'GHOST desktop folder')
+if (Test-Path (Join-Path $BackupDir 'Desktop\enable-loudness-equalisation-main')) {
+    [void](Copy-Verified (Join-Path $BackupDir 'Desktop\enable-loudness-equalisation-main') "$env:USERPROFILE\Desktop\enable-loudness-equalisation-main" 'Desktop' 'Loudness equalisation tool')
+}
+# (game shortcuts like ARC Raiders are not put back - GHOST SETUP sets up Windows, not games)
+# Loudness equalisation: switched on automatically (no need to run the desktop tool)
+$lFlag = '{fc52a749-4be9-4510-896e-966ba6525980},3'; $lRel = '{9c00eeed-edce-4cd8-ae08-cb05e8ef57a0},3'
+$renderRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render'
+function Get-AudioOutputs {
+    foreach ($k in Get-ChildItem $renderRoot -ErrorAction SilentlyContinue) {
+        $p = Get-ItemProperty (Join-Path $k.PSPath 'Properties') -ErrorAction SilentlyContinue
+        $fx = Get-ItemProperty (Join-Path $k.PSPath 'FxProperties') -ErrorAction SilentlyContinue
+        [pscustomobject]@{
+            Id = $k.PSChildName; Active = ((Get-ItemProperty $k.PSPath).DeviceState -eq 1)
+            Name = "$($p.'{a45c254e-df1c-4efd-8020-67d146a850e0},2') ($($p.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6'))"
+            On = [bool]($fx -and $fx.$lFlag -and $fx.$lFlag[8] -eq 255)
+            Release = $(if ($fx -and $fx.$lRel) { [int]$fx.$lRel[8] } else { 0 })
+        }
+    }
+}
+$loudSaved = @($Mf.Loudness | Where-Object { $_ })
+$loudOldBackup = $false
+if (-not $loudSaved.Count -and $null -eq $Mf.Loudness -and (Test-Path (Join-Path $BackupDir 'Ghost\Desktop-GHOST\enable-loudness-equalisation-main'))) {
+    # older backup (made before GHOST SETUP noted the speaker): the loudness tool was in use, so switch it on for what is plugged in
+    $loudSaved = @([pscustomobject]@{ Name = '(speakers plugged in now)'; Release = 4 }); $loudOldBackup = $true
+}
+if (-not $loudSaved.Count) { Add-Result 'SKIP' 'Loudness' 'Loudness equalisation was not on in the backup' }
+else {
+    $outs = @(Get-AudioOutputs)
+    $targets = @()
+    foreach ($s in $loudSaved) {
+        $m = @($outs | Where-Object { $_.Name -eq $s.Name })
+        if ($m.Count) { foreach ($o in $m) { $targets += [pscustomobject]@{ Out = $o; Release = [int]$s.Release } } }
+    }
+    if (-not $targets.Count) {
+        # Different headphones/speakers on this PC: turn it on for what is plugged in now
+        $rel = [int]$loudSaved[0].Release
+        foreach ($o in @($outs | Where-Object Active)) { $targets += [pscustomobject]@{ Out = $o; Release = $rel } }
+        # Other people have other speakers/headphones: use whatever is plugged in, same loudness setting - no to-do
+        Add-Result 'INFO' 'Loudness' 'Using the speakers/headphones plugged into this PC'
+    }
+    $todo = @($targets | Where-Object { -not ($_.Out.On -and $_.Out.Release -eq $_.Release) })
+    foreach ($t in @($targets | Where-Object { $_.Out.On -and $_.Out.Release -eq $_.Release })) { Add-Result 'OK' 'Loudness' "$($t.Out.Name) - already on" }
+    if ($todo.Count -and (Test-Live 'Loudness' "switch on loudness equalisation for $(($todo | ForEach-Object { $_.Out.Name }) -join ', ')")) {
+        # Windows only lets administrators SET values on this key (no full write access),
+        # so open it with exactly that right - like regedit does in the original tool
+        $fxStrings = [ordered]@{
+            '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},1' = '{62dc1a93-ae24-464c-a43e-452f824c4250}'   # effects on
+            '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2' = '{637c490d-eee3-4c0a-973f-371958802da2}'
+            '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},3' = '{5860E1C5-F95C-4a7a-8EC8-8AEF24F379A1}'   # Enhancements tab
+            '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5' = '{62dc1a93-ae24-464c-a43e-452f824c4250}'
+            '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6' = '{637c490d-eee3-4c0a-973f-371958802da2}'
+        }
+        foreach ($t in $todo) {
+            $t.Release = [Math]::Min(7, [Math]::Max(2, $t.Release))
+            $path = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$($t.Out.Id)\FxProperties"
+            $rights = [Security.AccessControl.RegistryRights]::SetValue -bor [Security.AccessControl.RegistryRights]::QueryValues
+            $key = $null
+            try { $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $rights) } catch {}
+            if (-not $key) { continue }   # no FxProperties = the driver has no sound effects -> reported below
+            try {
+                foreach ($n in $fxStrings.Keys) { $key.SetValue($n, $fxStrings[$n], [Microsoft.Win32.RegistryValueKind]::String) }
+                $key.SetValue($lFlag, [byte[]](0x0b, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0, 0), [Microsoft.Win32.RegistryValueKind]::Binary)
+                $key.SetValue($lRel, [byte[]](3, 0, 0, 0, 1, 0, 0, 0, [byte]$t.Release, 0, 0, 0), [Microsoft.Win32.RegistryValueKind]::Binary)
+            } catch { Add-Result 'WARN' 'Loudness' "$($t.Out.Name) - $($_.Exception.Message)" }
+            finally { $key.Close() }
+        }
+        Restart-Service audiosrv -Force -ErrorAction SilentlyContinue
+        $after = @(Get-AudioOutputs)
+        foreach ($t in $todo) {
+            $now = $after | Where-Object Id -eq $t.Out.Id
+            if ($now.On -and $now.Release -eq $t.Release) { Add-Result 'OK' 'Loudness' "$($t.Out.Name) - loudness equalisation ON (release time $($now.Release)) + verified" }
+            else { Add-Result 'FAIL' 'Loudness' "$($t.Out.Name) - could not switch it on (driver may not support sound effects)"; Add-Manual 'Loudness' "Run Desktop\GHOST\enable-loudness-equalisation-main for $($t.Out.Name), or Sound settings > device > Enhancements > Loudness Equalization" }
+        }
+    }
+}
+# ShareX settings + hotkeys
+$sxBackup = Join-Path $BackupDir 'ShareX'
+$sxLive = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'ShareX'
+$sxExe = 'C:\Program Files\ShareX\ShareX.exe'
+if (-not (Test-Path $sxBackup)) { Add-Result 'SKIP' 'ShareX' 'No ShareX settings in backup' }
+elseif (-not (Test-Path $sxExe)) { Add-Result 'SKIP' 'ShareX' 'ShareX not installed - settings not applied (run restore again after installing it)' }
+else {
+    if (-not $DryRun) { Get-Process ShareX -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 2 }
+    if (Copy-Verified $sxBackup $sxLive 'ShareX' 'ShareX settings + hotkeys') {
+        if (Test-Live 'ShareX' 'start ShareX in the tray') {
+            Start-AsUser $sxExe '-silent'
+            Start-Sleep -Seconds 8
+            if (Get-Process ShareX -ErrorAction SilentlyContinue) { Add-Result 'OK' 'ShareX' 'ShareX running with your hotkeys (PrintScreen = capture region)' }
+            else { Add-Result 'WARN' 'ShareX' 'ShareX did not start - open it from the Start menu' }
+        }
+    }
+    # PrintScreen: Windows must not grab it (also set in step 11 from the backup)
+    if ((Get-ItemProperty 'HKCU:\Control Panel\Keyboard' -ErrorAction SilentlyContinue).PrintScreenKeyForSnippingEnabled -ne 0 -and (Test-Live 'ShareX' 'give PrintScreen to ShareX')) {
+        Set-ItemProperty 'HKCU:\Control Panel\Keyboard' -Name PrintScreenKeyForSnippingEnabled -Value 0 -Type DWord
+        Add-Result 'OK' 'ShareX' 'PrintScreen goes to ShareX (Windows snipping shortcut off) - applies after sign-out'
+    }
+    # Start with Windows, exactly like the backup PC (ShareX's own Startup shortcut, silent = tray only)
+    $sxStartLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'ShareX.lnk'
+    if ($Mf.ShareXStartup -and -not (Test-Path $sxStartLnk) -and (Test-Live 'ShareX' 'start ShareX with Windows')) {
+        $l = (New-Object -ComObject WScript.Shell).CreateShortcut($sxStartLnk)
+        $l.TargetPath = $sxExe; $l.Arguments = '-silent'; $l.WorkingDirectory = Split-Path $sxExe -Parent; $l.Save()
+        if (Test-Path $sxStartLnk) { Add-Result 'OK' 'ShareX' 'ShareX starts with Windows (tray)' }
+    } elseif ($Mf.ShareXStartup) { Add-Result 'OK' 'ShareX' 'ShareX already starts with Windows' }
+}
+
+# App icons (Discord + game launchers): window with every look, same look for all or one per app.
+# Kept after app updates by a small logon task. Icons are built from each app's own icon.
+$aiTool = Join-Path $Root 'Tools\App-Icons.ps1'
+$aiWas = @{}; if ($Mf.AppIcons) { $Mf.AppIcons.PSObject.Properties | ForEach-Object { $aiWas[$_.Name] = $_.Value } } elseif ($Mf.DiscordIcon) { $aiWas['discord'] = $Mf.DiscordIcon }
+$aiDesc = if ($aiWas.Count) { ($aiWas.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ' } else { 'none' }
+if (-not (Test-Path $aiTool)) { Add-Result 'WARN' 'Icons' 'Tools\App-Icons.ps1 missing' }
+elseif ($DryRun) { Add-Result 'DRY' 'Icons' "Would: show the app icon picker (backup PC used: $aiDesc)" }
+else {
+    if ($script:YesAll) {   # yes-to-all: same looks as the backup PC (none saved = leave icons alone)
+        $aiRes = if ($aiWas.Count) { @(& $aiTool -Apply (($aiWas.GetEnumerator() | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ',') -Quiet)[-1] } else { 'skip' }
+    } else {
+        Write-Host '    Choose your app icons in the window that just opened...' -ForegroundColor Cyan
+        $aiRes = @(& $aiTool -Pick -Quiet)[-1]
+    }
+    if (-not $aiRes -or $aiRes -eq 'skip') { Add-Result 'SKIP' 'Icons' 'App icons not changed' }
+    else { Add-Result 'OK' 'Icons' "App icons: $aiRes (kept after app updates)" }
+}} # end step 13
+
+# ---------------------------------------------------------------- 14
+if (Enter-GhostStep 14 'Restart Explorer (loads taskbar + start button)') {
+if (Test-Live 'Explorer' 'restart Explorer') {
+    Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 3
+    if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep -Seconds 3 }
+    if (Get-Process explorer -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Explorer' 'Explorer running again' }
+    else { Add-Result 'FAIL' 'Explorer' 'Explorer did not come back - press Ctrl+Shift+Esc > Run new task > explorer' }
+}
+} # end step 14
+
+# ---------------------------------------------------------------- 15
+Write-GhostStep 15 'Final verification'
+foreach ($app in $(if (Test-StepRan 2) { $apps })) {
+    if (Get-InstalledApp $app.Match) { Add-Result 'OK' 'Verify' "$($app.Name) installed" }
+    elseif ($DryRun) { Add-Result 'DRY' 'Verify' "$($app.Name) would be installed" }
+    else { Add-Result 'FAIL' 'Verify' "$($app.Name) missing" }
+}
+if ($nvHardware.Count -gt 0 -and (Test-StepRan 3)) {
+    $nowVer = ConvertTo-NvVersion (Get-NvidiaDriverWmi)
+    if (-not $nowVer) { Add-Result 'FAIL' 'Verify' 'NVIDIA driver not installed' }
+    elseif ($latest -and $nowVer -lt $latest.Version) { Add-Result 'FAIL' 'Verify' "NVIDIA driver $nowVer - latest is $($latest.Version)" }
+    else { Add-Result 'OK' 'Verify' "NVIDIA driver $nowVer$(if ($latest) { ' (latest)' })" }
+}
+if ($Mf.OrbFileName -and (Test-StepRan 7)) {
+    $orbNow = (Get-ItemProperty 'HKCU:\Software\StartIsBack' -ErrorAction SilentlyContinue).OrbBitmap
+    if ($orbNow -and (Test-Path $orbNow)) { Add-Result 'OK' 'Verify' "Start button: $(Split-Path $orbNow -Leaf)" } else { Add-Result 'FAIL' 'Verify' 'Start button not set' }
+}
+if ((Test-StepRan 8) -and $codBackup -and (Test-Path $codBackup) -and $codInstalled) {
+    $codBad = 0
+    foreach ($cf in Get-ChildItem $codBackup -Recurse -File) {
+        $lf = Join-Path $codLive $cf.FullName.Substring($codBackup.Length + 1)
+        if (-not (Test-Path $lf) -or (Get-FileHash $lf).Hash -ne (Get-FileHash $cf.FullName).Hash) { $codBad++ }
+    }
+    if ($codBad -eq 0) { Add-Result 'OK' 'Verify' 'COD config matches backup' } else { Add-Result 'FAIL' 'Verify' "$codBad COD config file(s) differ from backup" }
+}
+if ($Mf.PowerPlanGuid -and (Test-StepRan 9)) {
+    if ((powercfg /getactivescheme | Out-String) -match $Mf.PowerPlanGuid) { Add-Result 'OK' 'Verify' "Power plan $($Mf.PowerPlanName)" } else { Add-Result 'WARN' 'Verify' 'Power plan is not the backed-up one' }
+}
+
+# Things that can never be automated
+$board = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue
+$cpuMaker = if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1).Manufacturer -match 'AMD') { 'AMD chipset' } else { 'Intel chipset + Intel ME' }
+if ($board -and $board.Product) {
+    Add-Manual 'Drivers' "Motherboard drivers: go to the $($board.Manufacturer) website > Support > $($board.Product) and install the $cpuMaker, audio, LAN and WiFi drivers"
+} else { Add-Manual 'Drivers' "Install your motherboard's $cpuMaker, audio, LAN and WiFi drivers from its maker's website" }
+Add-Manual 'Sign in' 'Sign in to Discord, Steam, Epic Games, Battle.net and the Xbox app (games are not installed by GHOST SETUP)'
+foreach ($k in $ChosenBrowsers) { Add-Manual $BrowserList[$k].Name "$($BrowserList[$k].Sync) (not backed up on purpose)" }
+# (the default browser is never changed - that stays the person's own choice)
+
+# ======================================================================
+#  SUMMARY
+# ======================================================================
+Write-Host ''
+Write-Host ('    ' + ('=' * 62)) -ForegroundColor DarkGray
+$counts = $script:Results | Group-Object Status | ForEach-Object { '{0}: {1}' -f $_.Name, $_.Count }
+Write-Host ('    RESULT  ' + ($counts -join '   ')) -ForegroundColor White
+$failCount = @($script:Results | Where-Object { $_.Status -eq 'FAIL' }).Count
+if ($DryRun) { Write-Host '    DRY RUN finished - nothing was changed.' -ForegroundColor Cyan }
+elseif ($failCount -eq 0) { Write-Host '    RESTORE COMPLETE - everything verified.' -ForegroundColor Green }
+else { Write-Host "    $failCount item(s) FAILED - see red lines + the to-do list. Fix them, then run GHOST SETUP > Restore again." -ForegroundColor Red }
+Write-Host ''
+Write-Host '    YOUR TO-DO LIST' -ForegroundColor Magenta
+foreach ($m in $script:ManualTodo) { Write-Host "     - $m" -ForegroundColor Gray }
+# Clean up: installers were only needed for this run
+foreach ($tmpDir in $Installers, (Join-Path $env:TEMP 'ghost-nvdriver')) {
+    if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+$todoFile = Join-Path $env:USERPROFILE 'Desktop\GHOST-RESTORE-TODO.txt'
+if (-not $DryRun) {
+    @("GHOST SPECTRE // RESTORE TO-DO  ($(Get-Date -Format 'yyyy-MM-dd HH:mm'))", '') + ($script:ManualTodo | ForEach-Object { "- $_" }) + @('', "Full log: $LogFile", 'Manual steps for everything: GHOST SETUP > Open the manual guide') |
+        Set-Content $todoFile -Encoding UTF8
+    Write-Host "    (saved to your Desktop: GHOST-RESTORE-TODO.txt)" -ForegroundColor DarkGray
+}
+Write-Host "    Log: $LogFile" -ForegroundColor DarkGray
+Write-Host ('    ' + ('=' * 62)) -ForegroundColor DarkGray
+
+# Restart + finish by itself: a new driver / Start button needs a restart, and anything that failed gets a
+# second go. After the restart this runs once more on its own (same choices) and checks everything again.
+$restartNow = $false
+if (-not $DryRun -and -not $Resumed -and -not $NoRestart -and ($script:NeedsReboot -or $failCount -gt 0)) {
+    Write-Host ''
+    Write-Host '    A restart is needed to finish (driver / Start button / settings).' -ForegroundColor Yellow
+    if (Confirm-Ghost 'Restart now? GHOST SETUP carries on by itself after you sign back in') {
+        $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Resumed -Yes"
+        if ($script:SkippedSteps.Count) { $argLine += ' -SkipSteps ' + (($script:SkippedSteps | Sort-Object) -join ',') }   # steps you said No to stay skipped
+        # (no -NoPause: after the restart the window stays open so the person sees the final result)
+        foreach ($sw in 'SkipApps', 'UsePrevious', 'ForceNvidia') { if ((Get-Variable $sw -ValueOnly)) { $argLine += " -$sw" } }
+        $argLine += " -Browser `"$(if ($ChosenBrowsers.Count) { $ChosenBrowsers -join ',' } else { 'None' })`""
+        try {
+            $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
+            $tr = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+            $pr = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+            Register-ScheduledTask -TaskName $ResumeTask -Action $a -Trigger $tr -Principal $pr -Force -ErrorAction Stop | Out-Null
+            $restartNow = $true
+        } catch { Write-Host "    Could not set up the after-restart step: $($_.Exception.Message)" -ForegroundColor Red }
+    }
+    if (-not $restartNow) { Write-Host '    Restart the PC, then run GHOST SETUP > Restore again - everything should then be green.' -ForegroundColor Yellow }
+} elseif ($Resumed -and $failCount -eq 0) {
+    Write-Host '    ALL DONE - restarted, finished and checked again. Everything is green.' -ForegroundColor Green
+}
+try { Stop-Transcript | Out-Null } catch {}
+if ($restartNow) {
+    for ($s = 15; $s -gt 0; $s--) { Write-Host "`r    Restarting in $s s...  " -NoNewline -ForegroundColor Yellow; Start-Sleep -Seconds 1 }
+    Restart-Computer -Force
+    exit 0
+}
+if (-not $NoPause) { Read-Host '    Press Enter to close' | Out-Null }

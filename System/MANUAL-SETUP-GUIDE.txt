@@ -1,0 +1,176 @@
+   ______ __  __ ____  _____ ______
+  / ____// / / // __ \/ ___//_  __/
+ / / __ / /_/ // / / /\__ \  / /
+/ /_/ // __  // /_/ /___/ / / /
+\____//_/ /_/ \____//____/ /_/
+    S  P  E  C  T  R  E   //  MANUAL SETUP GUIDE
+
+=====================================================================
+ HOW TO USE THIS FOLDER
+=====================================================================
+ Keep the whole GHOST-SETUP folder on your E: drive (Elements SE).
+ Never on C: - a Windows reinstall wipes C:.
+
+ Open GHOST SETUP.bat (in the GHOST-SETUP folder). Menu:
+
+ 1  Save a backup of this PC
+   Run after you change anything (new driver, new COD config,
+   new Afterburner curve...). Saves everything to System\Backup
+   and checks every file. Your previous backup is kept as
+   System\Backup_previous in case the new one goes wrong.
+
+ 2  Restore this PC from the backup
+   Run on a fresh Ghost Spectre install. Installs apps, NVIDIA
+   driver + app, and puts all your settings back. Run it AGAIN
+   after the reboot it asks for - finished steps are skipped,
+   anything left over gets done.
+
+ 3  Test restore - shows exactly what 2 WOULD do. Safe any time.
+ 4  Restore from the older backup.
+
+ When it finishes, check GHOST-RESTORE-TODO.txt on your Desktop
+ for the few things that cannot be automated.
+ Logs of every run: menu option 6.
+
+=====================================================================
+ ORDER ON A FRESH INSTALL
+=====================================================================
+ 1. Install Ghost Spectre, log in, connect to the internet.
+ 2. Plug in the E: drive, open GHOST-SETUP, run GHOST SETUP.bat > 2
+ 3. Reboot when it says so.
+ 4. Run GHOST SETUP.bat > 2 again (finishes NVIDIA settings etc.)
+ 5. Do the to-do list on your Desktop.
+
+=====================================================================
+ MANUAL STEPS - if the script fails on something, do it by hand
+=====================================================================
+
+ [1] NVIDIA DRIVER  (the script installs the newest one for your card)
+     - Download from https://www.nvidia.com/drivers/
+     - Choose "Custom" > tick "Perform a clean installation".
+     - Reboot.
+     - Check: right-click desktop > NVIDIA Control Panel >
+       Help > System Information shows the new version.
+
+ [2] NVIDIA APP
+     - Download from https://www.nvidia.com/software/nvidia-app/
+
+ [3] NVIDIA CONTROL PANEL SETTINGS
+     The script sets the general 3D settings and digital vibrance
+     itself. It does NOT copy any card-specific profile, so it
+     works on any NVIDIA card.
+     Also check: Display > Change resolution = your monitor's
+     highest refresh rate.
+
+ [4] MSI AFTERBURNER
+     - The script installs it but copies no overclock or fan curve
+       (those depend on the card). Set your own if you want one.
+
+ [5] CALL OF DUTY CONFIG  (MurkTweaks)
+     Source of the config: https://x.com/MurkTweaks
+     (re-download from there if the backup copy is ever lost)
+     - Close COD completely.
+     - Copy Backup\CallOfDuty\players\*  into
+       %LOCALAPPDATA%\Activision\Call of Duty\players
+       (paste that path in the File Explorer address bar)
+     - s.1.0.cod26.txt          = graphics / system settings
+     - <number>\g.p.cod26.*     = your account profile settings
+     - If MurkTweaks says to make the file read-only:
+       right-click s.1.0.cod26.txt > Properties > tick Read-only.
+     - The game itself is on D:\XboxGames\Call of Duty. After
+       installing the Xbox app (https://www.xbox.com/apps/xbox-app-for-pc),
+       install COD and pick drive D: - it finds the existing files
+       instead of downloading everything again.
+
+ [6] STARTALLBACK + START BUTTON
+     - Install: https://www.startallback.com/
+     - Double-click Backup\StartAllBack\StartAllBack.reg > Yes.
+     - If you use a custom start button image, the backup keeps it
+       in Backup\StartAllBack\ActiveOrb (a safe copy also lives in
+       Pictures\GHOST Orbs).
+     - In StartAllBack settings > Taskbar, click the green "+" next
+       to the Start button pictures and pick that image. It copies
+       it into StartAllBack's own Orbs folder and selects it.
+     - The image must NOT be the one already in use, or you get
+       "System Error code 32".
+     - RESTART THE PC (or sign out and back in). Restarting Explorer
+       alone is NOT enough - the button keeps showing the Windows
+       logo until you do.
+
+ [7] POWER PLAN
+     - Control Panel > Power Options > High performance.
+
+ [8] THEME + WALLPAPER
+     - Settings > Personalisation > Colours > Dark, transparency On.
+     - Wallpaper: Backup\Theme\GHOST-PDX02.jpg
+       (right-click > Set as desktop background).
+     - All GHOST wallpapers: copy
+       Backup\Ghost\Desktop-GHOST\GHOST WALLPAPERS\*  into
+       Pictures\GHOST Wallpapers, then Settings > Personalisation >
+       Background > Browse photos to pick one.
+     - Slideshow (what you use): Settings > Personalisation >
+       Background > Personalize your background = Slideshow >
+       Browse > Pictures\GHOST Wallpapers > change every 30 minutes.
+
+ [9] GAMING SETTINGS
+     - Settings > Gaming > Captures > Record what happened: Off
+       (Game DVR off).
+
+ [10] TASKBAR PINS
+     - Double-click Backup\Taskbar\Taskband.reg > Yes, copy
+       Backup\Taskbar\Pinned\* to
+       %APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar
+       then restart Explorer. Or just pin your apps again.
+
+ [11] GHOST TOOLBOX
+     - Comes with Ghost Spectre.
+     - Copy Backup\Ghost\GHOST-TOOLBOX.X64.config into
+       C:\Ghost Toolbox  (overwrite).
+     - Backup\Ghost\Desktop-GHOST = your GHOST desktop folder
+       (wallpapers + GhostToolbox-settings.json - import that
+       from inside Ghost Toolbox if it has an import option).
+
+ [12] SHAREX  (screenshots)
+     - Install: https://getsharex.com/
+     - Close ShareX (tray icon > Exit).
+     - Copy Backup\ShareX\*  into  Documents\ShareX  (overwrite)
+     - Start ShareX. Hotkeys: PrintScreen / Ctrl+PrintScreen =
+       region, Alt+PrintScreen = active window, Shift+PrintScreen =
+       record video, Ctrl+Shift+PrintScreen = record GIF.
+     - If PrintScreen opens Snipping Tool instead: Settings >
+       Accessibility > Keyboard > turn off "Use the Print screen
+       key to open screen capture".
+     - Start with Windows: ShareX > Application settings > tick
+       "Run ShareX when Windows starts".
+     - UploadersConfig.json can contain upload logins - keep the
+       backup drive private.
+
+ [13] THINGS THAT ARE ALWAYS MANUAL
+     - GIGABYTE Control Center: https://www.gigabyte.com/Support
+       search "Z890M FORCE DUO X WIFI7". Use it to install the
+       chipset, Intel ME, Realtek audio, LAN and WiFi 7 drivers.
+     - Corsair software: from corsair.com. AMP: https://get-amp.com
+     - Discord: log in. Vencord: C:\GHOST Tools\VencordInstaller.exe
+       (the restore downloads the newest one there).
+     - Steam: log in, re-download ARC Raiders.
+     - Browser: Restore asks which one you want (Brave, Chrome, Firefox, Opera GX, Edge).
+   Sign in / turn on sync in it for bookmarks + passwords, then make it the default browser.
+     - Loudness equalisation: Desktop\enable-loudness-equalisation-main
+       - follow its README.md if you want it on again.
+
+=====================================================================
+ TROUBLESHOOTING
+=====================================================================
+ "Windows protected your PC" when opening a .bat
+     More info > Run anyway.
+ Script window closes instantly
+     Open GHOST SETUP.bat and click Yes on the permission box.
+ Something FAILED
+     Read the red line, fix it (usually: install that app by hand
+     from the link above), then run GHOST SETUP.bat > 2 again.
+ Backup says "previous good backup was NOT replaced"
+     Your last good backup is safe in System\Backup. Open the logs
+     (menu option 6) to see which file failed.
+ NVIDIA settings skipped
+     The NVIDIA driver was not installed yet. Reboot, then run
+     GHOST SETUP.bat > 2 again.

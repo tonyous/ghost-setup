@@ -212,16 +212,33 @@ function ConvertTo-NvVersion([string]$Wmi) {
 }
 
 # Download a file into the temp downloads folder; returns its path, or $null if it failed
-function Get-Download([string]$Url, [string]$Name, [int]$MinMB) {
+function Get-Download([string]$Url, [string]$Name, [int]$MinMB, [switch]$AllowUnsigned) {
     New-Item -ItemType Directory -Force -Path $Installers | Out-Null
     $out = Join-Path $Installers $Name
     if ((Test-Path $out) -and (Get-Item $out).Length -ge $MinMB * 1MB) { return $out }
     Write-Host "             downloading $Name... (can take a few minutes - not frozen)" -ForegroundColor DarkGray
-    & curl.exe -L --fail --retry 3 -s -A 'Mozilla/5.0' -o $out $Url
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out) -or (Get-Item $out).Length -lt $MinMB * 1MB) {
+    # 3 routes, one after the other: curl -> PowerShell web download -> Windows background download (BITS)
+    $ok = { (Test-Path $out) -and (Get-Item $out).Length -ge [Math]::Max(1, $MinMB) * 1MB * 0.5 }
+    & curl.exe -L --fail --retry 3 --retry-delay 3 --connect-timeout 30 -s -A 'Mozilla/5.0' -o $out $Url
+    if ($LASTEXITCODE -ne 0 -or -not (& $ok)) {
         Remove-Item $out -Force -ErrorAction SilentlyContinue
-        Add-Result 'WARN' 'Download' "$Name - download failed (curl $LASTEXITCODE)"
+        Write-Host '             first download route failed - trying another way...' -ForegroundColor DarkGray
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $pp = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
+              Invoke-WebRequest -Uri $Url -OutFile $out -UseBasicParsing -UserAgent 'Mozilla/5.0' -TimeoutSec 900; $ProgressPreference = $pp } catch {}
+    }
+    if (-not (& $ok)) {
+        Remove-Item $out -Force -ErrorAction SilentlyContinue
+        try { Start-BitsTransfer -Source $Url -Destination $out -ErrorAction Stop } catch {}
+    }
+    if (-not (& $ok) -or (Get-Item $out).Length -lt $MinMB * 1MB) {
+        Remove-Item $out -Force -ErrorAction SilentlyContinue
+        Add-Result 'WARN' 'Download' "$Name - download failed (tried 3 ways)"
         return $null
+    }
+    # only run what the maker really signed (a broken or swapped file is thrown away)
+    if ($out -match '\.(exe|msi)$') {
+        $sig = Get-AuthenticodeSignature $out
+        if ($sig.Status -ne 'Valid' -and -not ($AllowUnsigned -and $sig.Status -eq 'NotSigned')) { Remove-Item $out -Force -ErrorAction SilentlyContinue; Add-Result 'WARN' 'Download' "$Name - downloaded file is not properly signed ($($sig.Status)) - not used"; return $null }
     }
     return $out
 }
@@ -338,7 +355,27 @@ $wg = Get-Command winget -ErrorAction SilentlyContinue
 if ($wg) { $Winget = $wg.Source }
 elseif (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe") { $Winget = "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe" }
 if ($Winget) { Add-Result 'OK' 'Preflight' "winget found" }
-else { Add-Result 'WARN' 'Preflight' 'winget not found - using offline installers / manual links instead' }
+# no winget (some Windows builds strip it): install it straight from Microsoft's GitHub, then carry on
+if (-not $Winget -and $online -and -not $DryRun) {
+    Write-Host '    winget is missing - installing it from Microsoft...' -ForegroundColor DarkGray
+    try {
+        $rel = Invoke-RestMethod 'https://api.github.com/repos/microsoft/winget-cli/releases/latest' -UseBasicParsing -TimeoutSec 60
+        $bUrl = ($rel.assets | Where-Object name -like '*.msixbundle' | Select-Object -First 1).browser_download_url
+        $dUrl = ($rel.assets | Where-Object name -eq 'DesktopAppInstaller_Dependencies.zip' | Select-Object -First 1).browser_download_url
+        $bundle = Get-Download $bUrl 'winget.msixbundle' 1
+        $depZip = Get-Download $dUrl 'winget-deps.zip' 1
+        if ($bundle -and $depZip) {
+            $depDir = Join-Path $Installers 'winget-deps'; Expand-Archive $depZip $depDir -Force
+            $deps = @(Get-ChildItem $depDir -Recurse -Include *.appx, *.msix | Where-Object { $_.FullName -match '\\x64\\' } | ForEach-Object FullName)
+            Add-AppxPackage -Path $bundle -DependencyPath $deps -ForceApplicationShutdown -ErrorAction Stop
+            Start-Sleep -Seconds 3
+            if (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe") { $Winget = "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe" }
+            elseif ($wg = Get-Command winget -ErrorAction SilentlyContinue) { $Winget = $wg.Source }
+        }
+    } catch { Add-Result 'INFO' 'Preflight' "Could not add winget: $($_.Exception.Message)" }
+    if ($Winget) { Add-Result 'OK' 'Preflight' 'winget was missing - installed it from Microsoft' }
+}
+if (-not $Winget) { Add-Result 'WARN' 'Preflight' 'winget not found - using the makers own installers / manual links instead' }
 
 $nvHardware = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_10DE*' -and $_.PNPClass -eq 'Display' })
 if ($nvHardware.Count -gt 0) { Add-Result 'OK' 'Preflight' 'NVIDIA graphics card detected' }
@@ -445,10 +482,10 @@ if ($WantXboxAcc) { Add-Result 'OK' 'Apps' 'Xbox Accessories will be installed' 
 
 # Other game apps (Steam, Battle.net and Xbox always come) - pick any, Enter = none
 $GameList = [ordered]@{
-    Epic     = @{ Id = 'EpicGames.EpicGamesLauncher'; Name = 'Epic Games Launcher';     Match = '^Epic Games Launcher$';     Url = 'https://store.epicgames.com/download' }
-    EA       = @{ Id = 'ElectronicArts.EADesktop';    Name = 'EA app';                  Match = '^EA app$';                  Url = 'https://www.ea.com/ea-app' }
-    Ubisoft  = @{ Id = 'Ubisoft.Connect';             Name = 'Ubisoft Connect';         Match = '^Ubisoft Connect';          Url = 'https://ubisoftconnect.com/' }
-    Rockstar = @{ Id = 'RockstarGames.Launcher';      Name = 'Rockstar Games Launcher'; Match = '^Rockstar Games Launcher';  Url = 'https://www.rockstargames.com/downloads' }
+    Epic     = @{ Id = 'EpicGames.EpicGamesLauncher'; Name = 'Epic Games Launcher';     Match = '^Epic Games Launcher$';     Url = 'https://store.epicgames.com/download'; Direct = 'https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi'; DirectFile = 'EpicGamesLauncherInstaller.msi'; DirectArgs = '/qn /norestart' }
+    EA       = @{ Id = 'ElectronicArts.EADesktop';    Name = 'EA app';                  Match = '^EA app$';                  Url = 'https://www.ea.com/ea-app'; Direct = 'https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe'; DirectFile = 'EAappInstaller.exe'; DirectArgs = '/quiet /norestart' }
+    Ubisoft  = @{ Id = 'Ubisoft.Connect';             Name = 'Ubisoft Connect';         Match = '^Ubisoft Connect';          Url = 'https://ubisoftconnect.com/'; Direct = 'https://static3.cdn.ubi.com/orbit/launcher_installer/UbisoftConnectInstaller.exe'; DirectFile = 'UbisoftConnectInstaller.exe'; DirectArgs = '/S' }
+    Rockstar = @{ Id = 'RockstarGames.Launcher';      Name = 'Rockstar Games Launcher'; Match = '^Rockstar Games Launcher';  Url = 'https://www.rockstargames.com/downloads'; Direct = 'https://gamedownloads.rockstargames.com/public/installer/Rockstar-Games-Launcher.exe'; DirectFile = 'Rockstar-Games-Launcher.exe'; DirectArgs = '/s' }
 }
 $gKeys = @($GameList.Keys)
 $ChosenGames = $null
@@ -501,12 +538,12 @@ if (-not $script:YesAll -and -not $DryRun) {
 # ---------------------------------------------------------------- 02
 if (Enter-GhostStep 2 'Apps (winget -> offline installer -> manual link)') {
 $apps = @(
-    @{ Id = 'Microsoft.VCRedist.2015+.x64';       Name = 'Visual C++ runtime (x64)'; Match = 'Visual C\+\+ (v14|2015-20\d\d) Redistributable \(x64\)'; Url = 'https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist' },
-    @{ Id = 'Microsoft.VCRedist.2015+.x86';       Name = 'Visual C++ runtime (x86)'; Match = 'Visual C\+\+ (v14|2015-20\d\d) Redistributable \(x86\)'; Url = 'https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist' },
-    @{ Id = 'Microsoft.DotNet.DesktopRuntime.9';  Name = '.NET Desktop Runtime 9';   Match = 'Windows Desktop Runtime - 9\.';                         Url = 'https://dotnet.microsoft.com/download/dotnet/9.0' },
+    @{ Id = 'Microsoft.VCRedist.2015+.x64';       Name = 'Visual C++ runtime (x64)'; Match = 'Visual C\+\+ (v14|2015-20\d\d) Redistributable \(x64\)'; Url = 'https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist'; Direct = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'; DirectFile = 'vc_redist.x64.exe'; DirectArgs = '/install /quiet /norestart' },
+    @{ Id = 'Microsoft.VCRedist.2015+.x86';       Name = 'Visual C++ runtime (x86)'; Match = 'Visual C\+\+ (v14|2015-20\d\d) Redistributable \(x86\)'; Url = 'https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist'; Direct = 'https://aka.ms/vs/17/release/vc_redist.x86.exe'; DirectFile = 'vc_redist.x86.exe'; DirectArgs = '/install /quiet /norestart' },
+    @{ Id = 'Microsoft.DotNet.DesktopRuntime.9';  Name = '.NET Desktop Runtime 9';   Match = 'Windows Desktop Runtime - 9\.';                         Url = 'https://dotnet.microsoft.com/download/dotnet/9.0'; Direct = 'https://aka.ms/dotnet/9.0/windowsdesktop-runtime-win-x64.exe'; DirectFile = 'windowsdesktop-runtime-win-x64.exe'; DirectArgs = '/install /quiet /norestart' },
     @{ Id = '7zip.7zip';                          Name = '7-Zip';                    Match = '^7-Zip';                                                Url = 'https://www.7-zip.org/' },
     @{ Id = 'Microsoft.EdgeWebView2Runtime';      Name = 'WebView2 runtime (Xbox app sign-in)'; Match = '^Microsoft Edge WebView2 Runtime';                  Url = 'https://developer.microsoft.com/microsoft-edge/webview2/'; Direct = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'; DirectFile = 'MicrosoftEdgeWebview2Setup.exe'; DirectArgs = '/silent /install' },
-    @{ Id = 'Valve.Steam';                        Name = 'Steam';                    Match = '^Steam$';                                               Url = 'https://store.steampowered.com/about/' },
+    @{ Id = 'Valve.Steam';                        Name = 'Steam';                    Match = '^Steam$';                                               Url = 'https://store.steampowered.com/about/'; Direct = 'https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe'; DirectFile = 'SteamSetup.exe'; DirectArgs = '/S' },
     @{ Id = 'Blizzard.BattleNet';                 Name = 'Battle.net';               Match = '^Battle\.net$';                                         Url = 'https://download.battle.net/'; Direct = 'https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live'; DirectFile = 'Battle.net-Setup.exe'; DirectArgs = '--lang=enUS --installpath="C:\Program Files (x86)\Battle.net"' },
     @{ Id = 'Discord.Discord';                    Name = 'Discord';                  Match = '^Discord$';                                             Url = 'https://discord.com/download'; Direct = 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64'; DirectFile = 'DiscordSetup.exe'; DirectArgs = '-s' },
     @{ Id = 'ShareX.ShareX';                      Name = 'ShareX';                   Match = '^ShareX';                                               Url = 'https://getsharex.com/' },
@@ -545,7 +582,7 @@ else {
                     $exeName = [IO.Path]::GetFileNameWithoutExtension($app.DirectFile) -replace 'Setup$', ''
                     Get-Process -Name $exeName, 'Update' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\$exeName\*" -or $_.ProcessName -eq $exeName } | Stop-Process -Force -ErrorAction SilentlyContinue
                     # wait for the installer itself only (not the app it opens afterwards), max 10 min
-                    $ip = Start-Process -FilePath $inst -ArgumentList $app.DirectArgs -PassThru
+                    $ip = if ($inst -match '\.msi$') { Start-Process msiexec.exe -ArgumentList "/i `"$inst`" $($app.DirectArgs)" -PassThru } else { Start-Process -FilePath $inst -ArgumentList $app.DirectArgs -PassThru }
                     [void]$ip.WaitForExit(600000)
                     $t0 = Get-Date
                     while (-not (Get-InstalledApp $app.Match) -and ((Get-Date) - $t0).TotalSeconds -lt 120) { Start-Sleep -Seconds 5 }
@@ -553,7 +590,36 @@ else {
                 } catch { Add-Result 'WARN' 'Apps' "$($app.Name) - installer failed: $($_.Exception.Message)" }
             }
         }
-        # Attempt 3: manual
+        # Attempt 3: winget's own copy of the maker's installer (a different route than winget install), run by us
+        if (-not $done -and $Winget -and $online) {
+            $wd = Join-Path $Installers ('wg-' + ($app.Id -replace '[^\w.]', '_'))
+            Write-Host "             trying another way for $($app.Name)..." -ForegroundColor DarkGray
+            & $Winget download --id $app.Id --exact --source winget -d $wd --skip-dependencies --accept-package-agreements --accept-source-agreements --disable-interactivity 2>$null | Out-Null
+            $wInst = Get-ChildItem $wd -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(exe|msi)$' } | Select-Object -First 1
+            $wYaml = Get-ChildItem $wd -Filter *.yaml -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($wInst -and (Get-AuthenticodeSignature $wInst.FullName).Status -eq 'Valid') {
+                $y = if ($wYaml) { Get-Content $wYaml.FullName -Raw } else { '' }
+                $type = [regex]::Match($y, 'InstallerType:\s*(\S+)').Groups[1].Value
+                $sw = [regex]::Match($y, '(?m)^\s*Silent:\s*(.+)$').Groups[1].Value.Trim().Trim("'").Trim('"')
+                if (-not $sw) { $sw = switch -Regex ($type) { 'nullsoft' { '/S' } 'inno' { '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' } 'burn' { '/quiet /norestart' } 'msi|wix' { '/qn /norestart' } default { '/S' } } }
+                try {
+                    $ip = if ($wInst.Extension -eq '.msi') { Start-Process msiexec.exe -ArgumentList "/i `"$($wInst.FullName)`" $sw" -PassThru } else { Start-Process $wInst.FullName -ArgumentList $sw -PassThru }
+                    [void]$ip.WaitForExit(600000)
+                    $t0 = Get-Date
+                    while (-not (Get-InstalledApp $app.Match) -and ((Get-Date) - $t0).TotalSeconds -lt 120) { Start-Sleep -Seconds 5 }
+                    if (Get-InstalledApp $app.Match) { $done = $true; Add-Result 'OK' 'Apps' "$($app.Name) - installed another way (maker's installer via winget) + verified" }
+                } catch {}
+            }
+        }
+        # Attempt 4: one more go with winget after a short wait (internet blips, a busy installer)
+        if (-not $done -and $Winget -and $online) {
+            Start-Sleep -Seconds 15
+            & $Winget install --id $app.Id --exact --silent --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --force | Out-Null
+            $t0 = Get-Date
+            while (-not (Get-InstalledApp $app.Match) -and ((Get-Date) - $t0).TotalSeconds -lt 90) { Start-Sleep -Seconds 5 }
+            if (Get-InstalledApp $app.Match) { $done = $true; Add-Result 'OK' 'Apps' "$($app.Name) - installed on the second try + verified" }
+        }
+        # Last: manual (the to-do list has the official link)
         if (-not $done) {
             Add-Result 'FAIL' 'Apps' "$($app.Name) - could not install automatically"
             Add-Manual 'Apps' "Install $($app.Name) from $($app.Url) then run GHOST SETUP > Restore again"
@@ -656,7 +722,7 @@ else {
     if (-not (Get-InstalledApp '^Discord$')) { Add-Result 'SKIP' 'Vencord' 'Discord not installed - Vencord not added' }
     elseif (Test-Vencord) { Add-Result 'OK' 'Vencord' 'Vencord already installed in Discord' }
     elseif ($online -and (Test-Live 'Vencord' 'install Vencord into Discord')) {
-        $vcCli = Get-Download 'https://github.com/Vencord/Installer/releases/latest/download/VencordInstallerCli.exe' 'VencordInstallerCli.exe' 3
+        $vcCli = Get-Download 'https://github.com/Vencord/Installer/releases/latest/download/VencordInstallerCli.exe' 'VencordInstallerCli.exe' 3 -AllowUnsigned
         if ($vcCli) {
             Get-Process Discord -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 3

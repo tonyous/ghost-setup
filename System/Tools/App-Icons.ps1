@@ -65,7 +65,6 @@ $Apps = @(
     @{ Id = 'cpuz';        Name = 'CPU-Z';           Icon = @("$pf\CPUID\CPU-Z\cpuz.exe");                                                              Match = @('*\CPU-Z\cpuz.exe') }
     @{ Id = 'gcc';         Name = 'GIGABYTE Control Center'; Icon = @("$pf\GIGABYTE\Control Center\GCC.exe");                                          Match = @('*\GIGABYTE\Control Center\*') }
     @{ Id = 'ghosttoolbox'; Name = 'Ghost Toolbox';  Icon = @('C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE');                                Match = @('*\Ghost Toolbox\GHOST-TOOLBOX*.EXE') }
-    @{ Id = 'opencode';    Name = 'OpenCode';        Icon = @("$la\Programs\ai.opencode.desktop\OpenCode.exe", "$la\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\Programs\ai.opencode.desktop\OpenCode.exe"); Match = @('*\ai.opencode.desktop\OpenCode.exe') }
     # Url = Steam / Battle.net web shortcuts (.url) on the desktop; LinkName = shortcuts with no program path (Xbox games)
     @{ Id = 'arcraiders';  Name = 'ARC Raiders';     Icon = @({ Find-Game @('Arc Raiders', 'ARC Raiders') 'arcraiders' @('steam://rungameid/1808500*') @('PioneerGame.exe') }); Remember = $true
        Match = @('*\Arc Raiders\PioneerGame*.exe'); Url = @('steam://rungameid/1808500*'); LinkName = @('ARC Raiders.lnk') }

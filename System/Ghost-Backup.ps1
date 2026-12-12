@@ -161,13 +161,16 @@ $sabDir = Join-Path $Stage 'StartAllBack'
 [void](Export-RegVerified 'HKCU\Software\StartIsBack' (Join-Path $sabDir 'StartAllBack.reg') 'StartAllBack' 'StartAllBack settings')
 $orbFolder = "$env:LOCALAPPDATA\StartAllBack\Orbs"
 if (@(Get-ChildItem $orbFolder -File -ErrorAction SilentlyContinue).Count -gt 0) {
+    $script:CopySkip = '(?i)claude|opencode'   # personal start buttons stay off the backup
     [void](Copy-Verified $orbFolder (Join-Path $sabDir 'Orbs') 'StartAllBack' 'StartAllBack orb folder')
+    $script:CopySkip = $null
 }
 # The ACTIVE start button image, wherever it lives (StartAllBack can clear its own Orbs folder)
 $orb = (Get-ItemProperty 'HKCU:\Software\StartIsBack' -ErrorAction SilentlyContinue).OrbBitmap
 $manifest.OrbFileName = ''
 if ($orb) {
-    if (Test-Path -LiteralPath $orb) {
+    if ($orb -match '(?i)claude|opencode') { Add-Result 'INFO' 'StartAllBack' 'Start button image is a personal one - not saved' }
+    elseif (Test-Path -LiteralPath $orb) {
         if (Copy-Verified $orb (Join-Path $sabDir 'ActiveOrb') 'StartAllBack' "Active start button image ($(Split-Path $orb -Leaf))") { $manifest.OrbFileName = Split-Path $orb -Leaf }
     } else {
         Add-Result 'FAIL' 'StartAllBack' "Start button image is MISSING on disk ($orb) - it will vanish after a reboot. Re-select it in StartAllBack, then run backup again."
@@ -434,7 +437,7 @@ Add-Result 'OK' 'Icons' "App icons: $(if ($manifest.AppIcons) { ($manifest.AppIc
 
 # ---------------------------------------------------------------- 12
 Write-GhostStep 12 'Programs (downloaded fresh on restore - nothing stored)'
-Add-Result 'INFO' 'Programs' 'Apps, NVIDIA driver + app, AMP, Xbox app and Vencord are downloaded (newest versions) during restore'
+Add-Result 'INFO' 'Programs' 'Apps, NVIDIA driver + app, Xbox app and Vencord are downloaded (newest versions) during restore'
 
 # ---------------------------------------------------------------- 13
 Write-GhostStep 13 'Verify + finalise backup'

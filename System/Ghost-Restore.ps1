@@ -356,8 +356,7 @@ $BrowserList = [ordered]@{
     'OperaGX' = @{ Id = 'Opera.OperaGX';   Name = 'Opera GX';       Match = '^Opera GX';         Url = 'https://www.opera.com/gx';            Sync = 'Sign in to Opera GX to get your bookmarks/passwords back' }
     'Edge'    = @{ Id = 'Microsoft.Edge';  Name = 'Microsoft Edge'; Match = '^Microsoft Edge$';  Url = 'https://www.microsoft.com/edge';      Sync = 'Sign in to Edge to get your bookmarks/passwords back' }
 }
-$fromBackup = @(@($Mf.Browsers) | Where-Object { $_ -and $BrowserList.Contains([string]$_) })
-if (-not $fromBackup.Count) { $fromBackup = @('Brave') }
+$fromBackup = @('Edge')   # default: Edge - comes with Windows, nothing extra installed (the backup PC's browser is personal)
 function Resolve-Browsers([string]$Text) {
     if ($Text -match '^\s*(none|0)\s*$') { return ,@() }
     $whole = @($BrowserList.Keys) | Where-Object { $_ -ieq ($Text -replace '[\s-]', '') -or $BrowserList[$_].Name -ieq $Text.Trim() }
@@ -383,7 +382,7 @@ if ($Browser) {
     for ($i = 0; $i -lt $keys.Count; $i++) {
         $b = $BrowserList[$keys[$i]]
         $tag = @()
-        if ($fromBackup -contains $keys[$i]) { $tag += 'on your backed-up PC' }
+        if ($keys[$i] -eq 'Edge') { $tag += 'comes with Windows' }
         if (Get-InstalledApp $b.Match) { $tag += 'already installed' }
         $tagText = if ($tag.Count) { "   ($($tag -join ', '))" } else { '' }
         Write-Host ("      [{0}] {1}{2}" -f ($i + 1), $b.Name, $tagText)
@@ -492,35 +491,6 @@ else {
             Add-Manual 'Apps' "Install $($app.Name) from $($app.Url) then run GHOST SETUP > Restore again"
         }
     }
-
-    # AMP (get-amp.com) - always the latest: read AMP's own update feed (the one the app updates itself from)
-    $ampLatest = $null
-    if ($online) {
-        try {
-            $feed = (curl.exe -sL --fail --max-time 30 'https://get-amp.com/laguna/latest.json') -join "`n" | ConvertFrom-Json
-            $ampUrl = $feed.platforms.'windows-x86_64-nsis'.url; if (-not $ampUrl) { $ampUrl = $feed.platforms.'windows-x86_64'.url }
-            if ($feed.version -and $ampUrl) { $ampLatest = [pscustomobject]@{ Version = $feed.version; Url = $ampUrl } }
-        } catch {}
-    }
-    $ampHave = Get-InstalledApp '^AMP$'
-    $ampNeed = (-not $ampHave) -or ($ampLatest -and ([version]$ampHave.DisplayVersion -lt [version]$ampLatest.Version))
-    if (-not $ampNeed) {
-        $tail = if ($ampLatest) { "latest is $($ampLatest.Version)" } else { 'could not check for newer' }
-        Add-Result 'OK' 'Apps' "AMP - already installed ($($ampHave.DisplayVersion), $tail)"
-    } elseif (-not $ampLatest) {
-        Add-Result 'FAIL' 'Apps' 'AMP - could not reach the AMP update feed'
-    } elseif (Test-Live 'Apps' "install AMP $($ampLatest.Version)") {
-        $ampExe = Get-Download $ampLatest.Url ([IO.Path]::GetFileName($ampLatest.Url)) 5
-        if ($ampExe) {
-            Get-Process amp -ErrorAction SilentlyContinue | Stop-Process -Force
-            Start-Process -FilePath $ampExe -ArgumentList '/S' -Wait
-            Start-Sleep -Seconds 3
-            $ampHave = Get-InstalledApp '^AMP$'
-            if ($ampHave) { Add-Result 'OK' 'Apps' "AMP - installed $($ampHave.DisplayVersion) + verified (updates itself from now on)" }
-            else { Add-Result 'FAIL' 'Apps' 'AMP - installer ran but AMP is not installed' }
-        }
-    }
-    if (-not (Get-InstalledApp '^AMP$') -and -not $DryRun) { Add-Manual 'Apps' 'Install AMP from https://get-amp.com (Download for Windows - needs Discord sign-in) then run GHOST SETUP > Restore again' }
 
     # Xbox app (for Call of Duty) - Microsoft Store package through winget
     if (Get-AppxPackage -Name 'Microsoft.GamingApp' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Xbox app - already installed' }
@@ -1107,6 +1077,7 @@ elseif (Test-Live 'System' 'set Intel Platform License Manager to Manual (stops 
 # ---------------------------------------------------------------- 12
 if (Enter-GhostStep 12 'Taskbar pinned apps') {
 [void](Copy-Verified (Join-Path $BackupDir 'Taskbar\Pinned') "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar" 'Taskbar' 'Pinned app shortcuts')
+if (-not $DryRun) { $sh = New-Object -ComObject WScript.Shell; foreach ($p in Get-ChildItem "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar" -Filter *.lnk -ErrorAction SilentlyContinue) { $tp = $sh.CreateShortcut($p.FullName).TargetPath; if ($tp -and -not (Test-Path $tp)) { Remove-Item $p.FullName -Force; Add-Result 'INFO' 'Taskbar' "Pin left out: $($p.BaseName) (not installed on this PC)" } } }
 [void](Import-RegVerified (Join-Path $BackupDir 'Taskbar\Taskband.reg') 'Taskbar' 'Pinned app order')
 } # end step 12
 

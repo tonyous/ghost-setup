@@ -112,7 +112,9 @@ function Get-AppLinks($app) {
     if (-not $app.Match -and -not $app.LinkName) { return }
     $sh = New-Object -ComObject WScript.Shell
     $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
-              [Environment]::GetFolderPath('CommonPrograms'), (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'))
+              [Environment]::GetFolderPath('CommonPrograms'), (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),
+              # hidden shortcuts Windows uses for the taskbar icon of RUNNING apps that aren't pinned (Steam, Battle.net...)
+              (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\ImplicitAppShortcuts'))
     foreach ($f in (Get-ChildItem $dirs -Recurse -Filter *.lnk -ErrorAction SilentlyContinue)) {
         $s = $sh.CreateShortcut($f.FullName); $full = "$($s.TargetPath) $($s.Arguments)"
         if ($app.LinkName) { if ($app.LinkName -contains $f.Name) { [pscustomobject]@{ Path = $f.FullName; Link = $s } }; continue }

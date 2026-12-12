@@ -790,21 +790,11 @@ if (-not (Get-InstalledApp '^StartAllBack$')) {
         [void](Copy-Verified (Join-Path $BackupDir 'StartAllBack\Orbs') "$env:LOCALAPPDATA\StartAllBack\Orbs" 'StartAllBack' 'StartAllBack orb folder')
     }
     [void](Import-RegVerified (Join-Path $BackupDir 'StartAllBack\StartAllBack.reg') 'StartAllBack' 'StartAllBack settings')
-    # Active image: safe copy in Pictures\GHOST Orbs (StartAllBack never cleans it), live copy in StartAllBack's
-    # own Orbs folder - the button only loads from there. A restart/sign-out is needed before it shows.
-    $orbSafeDir = Join-Path $env:USERPROFILE 'Pictures\GHOST Orbs'
-    $orbLiveDir = "$env:LOCALAPPDATA\StartAllBack\Orbs"
-    if ($Mf.OrbFileName) {
-        [void](Copy-Verified (Join-Path $BackupDir ('StartAllBack\ActiveOrb\' + $Mf.OrbFileName)) $orbSafeDir 'StartAllBack' "Start button image safe copy ($($Mf.OrbFileName))")
-        [void](Copy-Verified (Join-Path $BackupDir ('StartAllBack\ActiveOrb\' + $Mf.OrbFileName)) $orbLiveDir 'StartAllBack' "Start button image ($($Mf.OrbFileName))")
-        $orbPath = Join-Path $orbLiveDir $Mf.OrbFileName
-        if ($orbBefore -ne $orbPath) { $script:NeedsReboot = $true; Add-Result 'INFO' 'StartAllBack' 'The GHOST Start button shows after the restart at the end' }
-        if (Test-Live 'StartAllBack' "set start button to $($Mf.OrbFileName)") {
-            Set-ItemProperty 'HKCU:\Software\StartIsBack' -Name OrbBitmap -Value $orbPath
-            $now = (Get-ItemProperty 'HKCU:\Software\StartIsBack').OrbBitmap
-            if ($now -eq $orbPath -and (Test-Path $orbPath)) { Add-Result 'OK' 'StartAllBack' "Start button set to $($Mf.OrbFileName) + verified" }
-            else { Add-Result 'FAIL' 'StartAllBack' 'Start button setting did not stick'; Add-Manual 'StartAllBack' "Pick $orbPath in StartAllBack settings > Taskbar > Start button" }
-        }
+    # Start button: the normal Windows one for now - you pick your own at the end of the setup (step 13).
+    # (the imported settings hold the backup PC's image path, which doesn't exist here)
+    if (-not $Resumed -and (Test-Live 'StartAllBack' 'Start button back to the normal Windows one (you pick yours at the end)')) {
+        Remove-ItemProperty 'HKCU:\Software\StartIsBack' -Name OrbBitmap -ErrorAction SilentlyContinue
+        Add-Result 'OK' 'StartAllBack' 'Start button: normal Windows one for now - you pick yours at the end'
     }
 }
 } # end step 7
@@ -897,7 +887,7 @@ public static class GhostWallpaper {
 
 # Ghost Spectre account picture on whatever account is signed in (any user name - found by SID)
 $apSrc = Join-Path $BackupDir 'AccountPicture'
-if ($Mf.AccountPicture -and (Test-Path $apSrc)) {
+if ($false) {   # account picture is personal: not copied - everyone keeps / picks their own
     $mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $apDst = "C:\Users\Public\AccountPictures\$mySid"
     $apReg = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\$mySid"
@@ -931,7 +921,7 @@ Get-ChildItem `$dst -File -Force | Where-Object { `$_.Name -notlike "`$guid-*" }
             Add-Manual 'Theme' "Settings > Accounts > Your info > Browse files > $apSrc\Image1080.png"
         }
     }
-} else { Add-Result 'SKIP' 'Theme' 'No account picture in backup' }
+} else { Add-Result 'OK' 'Theme' 'Account picture: left as is (personal - pick your own in Settings > Accounts)' }
 
 # All GHOST wallpapers -> Pictures\GHOST Wallpapers (Settings > Background > Browse photos)
 $wpPack = Join-Path $BackupDir 'Ghost\Desktop-GHOST\GHOST WALLPAPERS'
@@ -1347,17 +1337,31 @@ $aiWas = @{}; if ($Mf.AppIcons) { $Mf.AppIcons.PSObject.Properties | ForEach-Obj
 if (-not $aiWas.ContainsKey('_v')) { foreach ($k in @($aiWas.Keys)) { if ($aiWas[$k] -eq 'gradient') { $aiWas[$k] = 'blurple-pink' } } }
 $aiWas.Remove('_v')
 $aiDesc = if ($aiWas.Count) { ($aiWas.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ' } else { 'none' }
+$sbTool = Join-Path $Root 'Tools\Start-Button.ps1'
 if (-not (Test-Path $aiTool)) { Add-Result 'WARN' 'Icons' 'Tools\App-Icons.ps1 missing' }
-elseif ($DryRun) { Add-Result 'DRY' 'Icons' "Would: show the app icon picker (backup PC used: $aiDesc)" }
+elseif ($DryRun) { Add-Result 'DRY' 'Icons' 'Would: put every shortcut back to its original icon, then let you pick app icons + the Start button' }
+elseif ($Resumed) { Add-Result 'OK' 'Icons' 'App icons + Start button: kept what you picked before the restart' }
 else {
-    if ($script:YesAll) {   # yes-to-all: same looks as the backup PC (none saved = leave icons alone)
-        $aiRes = if ($aiWas.Count) { @(& $aiTool -Apply (($aiWas.GetEnumerator() | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ',') -Quiet)[-1] } else { 'skip' }
-    } else {
-        Write-Host '    Choose your app icons in the window that just opened...' -ForegroundColor Cyan
-        $aiRes = @(& $aiTool -Pick -Quiet)[-1]
-    }
-    if (-not $aiRes -or $aiRes -eq 'skip') { Add-Result 'SKIP' 'Icons' 'App icons not changed' }
+    # 1) every shortcut gets the app's own original icon (also fixes pinned shortcuts from the backup PC)
+    [void](@(& $aiTool -All original -Quiet))
+    Add-Result 'OK' 'Icons' 'Shortcuts have their original icons'
+    # 2) you pick the look of each app (close the window = keep the originals) - always asked
+    Write-Host ''
+    Write-Host '    PICK YOUR LOOK: choose your app icons in the window that just opened...' -ForegroundColor Cyan
+    $aiRes = @(& $aiTool -Pick -Quiet)[-1]
+    if (-not $aiRes -or $aiRes -eq 'skip') { Add-Result 'OK' 'Icons' 'App icons: originals kept' }
     else { Add-Result 'OK' 'Icons' "App icons: $aiRes (kept after app updates)" }
+    # 3) you pick the taskbar Start button (close the window = normal Windows one)
+    if ((Test-Path $sbTool) -and (Get-InstalledApp '^StartAllBack$')) {
+        Write-Host '    PICK YOUR LOOK: choose your Start button in the window that just opened...' -ForegroundColor Cyan
+        $orbBefore = (Get-ItemProperty 'HKCU:\Software\StartIsBack' -ErrorAction SilentlyContinue).OrbBitmap
+        $sbRes = @(& $sbTool -Pick -Quiet)[-1]
+        if (-not $sbRes -or $sbRes -eq 'skip') { Add-Result 'OK' 'StartAllBack' 'Start button: normal Windows one' }
+        else {
+            Add-Result 'OK' 'StartAllBack' "Start button: $sbRes"
+            if ((Get-ItemProperty 'HKCU:\Software\StartIsBack' -ErrorAction SilentlyContinue).OrbBitmap -ne $orbBefore) { $script:NeedsReboot = $true; Add-Result 'INFO' 'StartAllBack' 'The new Start button shows after the restart at the end' }
+        }
+    }
 }} # end step 13
 
 # ---------------------------------------------------------------- 14
@@ -1384,9 +1388,11 @@ if ($nvHardware.Count -gt 0 -and (Test-StepRan 3)) {
     elseif ($latest -and $nowVer -lt $latest.Version) { Add-Result 'FAIL' 'Verify' "NVIDIA driver $nowVer - latest is $($latest.Version)" }
     else { Add-Result 'OK' 'Verify' "NVIDIA driver $nowVer$(if ($latest) { ' (latest)' })" }
 }
-if ($Mf.OrbFileName -and (Test-StepRan 7)) {
+if (Test-StepRan 7) {
     $orbNow = (Get-ItemProperty 'HKCU:\Software\StartIsBack' -ErrorAction SilentlyContinue).OrbBitmap
-    if ($orbNow -and (Test-Path $orbNow)) { Add-Result 'OK' 'Verify' "Start button: $(Split-Path $orbNow -Leaf)" } else { Add-Result 'FAIL' 'Verify' 'Start button not set' }
+    if ($orbNow -and (Test-Path $orbNow)) { Add-Result 'OK' 'Verify' "Start button: $(Split-Path $orbNow -Leaf)" }
+    elseif ($orbNow) { Add-Result 'WARN' 'Verify' 'Start button image missing - pick one again: GHOST SETUP > 7' }
+    else { Add-Result 'OK' 'Verify' 'Start button: normal Windows one' }
 }
 if ((Test-StepRan 8) -and $codBackup -and (Test-Path $codBackup) -and $codInstalled) {
     $codBad = 0

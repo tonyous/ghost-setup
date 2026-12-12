@@ -199,7 +199,7 @@ while ($true) {
     Write-Host ''
     Write-Host '    5   Open the manual guide' -ForegroundColor Cyan
     Write-Host '    6   Open the logs folder' -ForegroundColor Cyan
-    Write-Host '    7   Change app icons (Discord, Steam, Epic...)' -ForegroundColor Cyan
+    Write-Host '    7   Change app icons + Start button' -ForegroundColor Cyan
     Write-Host '    8   Put my backup on GitHub' -ForegroundColor Cyan
     Write-Host '    9   Get my backup from GitHub' -ForegroundColor Cyan
     Write-Host '    U   Update GHOST SETUP from GitHub' -ForegroundColor Cyan
@@ -234,7 +234,7 @@ while ($true) {
             catch { Clear-Host; Get-Content $guide | Out-Host -Paging; Wait-Menu }   # no text editor installed: show it here
         }
         '6' { New-Item -ItemType Directory -Force (Join-Path $Sys 'Logs') | Out-Null; Start-Process explorer.exe (Join-Path $Sys 'Logs') }
-        '7' { & (Join-Path $Sys 'Tools\App-Icons.ps1') -Pick; Set-MenuIcon; Wait-Menu }
+        '7' { & (Join-Path $Sys 'Tools\App-Icons.ps1') -Pick; Set-MenuIcon; & (Join-Path $Sys 'Tools\Start-Button.ps1') -Pick | Out-Null; Wait-Menu }
         '8' { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Upload -NoPause; Wait-Menu }
         '9' { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Download -NoPause; Wait-Menu }
         'U' {

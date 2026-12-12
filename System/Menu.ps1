@@ -14,10 +14,13 @@ $host.UI.RawUI.WindowTitle = 'GHOST SPECTRE // SETUP'
 # The window wears the PowerShell look chosen in "Change app icons" (taskbar + title bar)
 function Set-MenuIcon {
     try {
-        $cf = 'C:\Tools\GhostIcons\choices.json'; if (-not (Test-Path $cf)) { return }
-        $look = (Get-Content $cf -Raw | ConvertFrom-Json).powershell
-        if (-not $look -or $look -eq 'original') { return }
-        $ico = "C:\Tools\GhostIcons\powershell\$look.ico"; if (-not (Test-Path $ico)) { return }
+        $ico = Join-Path $Sys 'ghost.ico'   # default: the GHOST SETUP ghost
+        $cf = 'C:\Tools\GhostIcons\choices.json'
+        if (Test-Path $cf) {
+            $look = (Get-Content $cf -Raw | ConvertFrom-Json).powershell
+            if ($look -and $look -ne 'original' -and (Test-Path "C:\Tools\GhostIcons\powershell\$look.ico")) { $ico = "C:\Tools\GhostIcons\powershell\$look.ico" }
+        }
+        if (-not (Test-Path $ico)) { return }
         if (-not ('GhostWinIcon' -as [type])) { Add-Type @'
 using System; using System.Runtime.InteropServices;
 public static class GhostWinIcon {
@@ -35,6 +38,27 @@ public static class GhostWinIcon {
     } catch {}
 }
 Set-MenuIcon
+
+# Ghost icon: desktop shortcut to GHOST SETUP (made if missing, icon fixed if there) + the GHOST SETUP folder
+try {
+    $ghostIco = Join-Path $Sys 'ghost.ico'; $topDir = Split-Path $Sys; $bat = Join-Path $topDir 'GHOST SETUP.bat'
+    if ((Test-Path $ghostIco) -and (Test-Path $bat)) {
+        $sh = New-Object -ComObject WScript.Shell; $desk = [Environment]::GetFolderPath('Desktop')
+        $links = @(Get-ChildItem $desk -Filter *.lnk -ErrorAction SilentlyContinue | Where-Object { $sh.CreateShortcut($_.FullName).TargetPath -like '*\GHOST SETUP.bat' })
+        if (-not $links -and (Split-Path $topDir) -ne $desk) {   # no shortcut yet (and the folder itself isn't on the desktop): make one
+            $s = $sh.CreateShortcut((Join-Path $desk 'GHOST SETUP.lnk')); $s.TargetPath = $bat; $s.WorkingDirectory = $topDir; $s.IconLocation = "$ghostIco,0"; $s.Save()
+        }
+        foreach ($l in $links) { $s = $sh.CreateShortcut($l.FullName); if ($s.IconLocation -ne "$ghostIco,0") { $s.IconLocation = "$ghostIco,0"; $s.Save() } }
+        # the folder shows the ghost too
+        $ini = Join-Path $topDir 'desktop.ini'
+        if (-not (Test-Path $ini) -or -not (Select-String $ini -Pattern 'ghost\.ico' -Quiet)) {
+            if (Test-Path $ini) { (Get-Item $ini -Force).Attributes = 'Normal' }
+            "[.ShellClassInfo]`r`nIconResource=System\ghost.ico,0`r`n" | Set-Content $ini -Encoding Unicode
+            (Get-Item $ini -Force).Attributes = 'Hidden, System'
+            (Get-Item $topDir -Force).Attributes = (Get-Item $topDir -Force).Attributes -bor [IO.FileAttributes]::ReadOnly
+        }
+    }
+} catch {}
 try { $host.UI.RawUI.BackgroundColor = 'Black'; Clear-Host } catch {}
 
 function Get-BackupInfo([string]$Name) {

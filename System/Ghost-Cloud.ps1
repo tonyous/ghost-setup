@@ -4,10 +4,12 @@
                The GHOST SETUP owner's goes on the GHOST SETUP page; everyone else's on <their name>/ghost-backup (private).
     -Download  gets a backup: the one this PC used last, else the signed-in person's, else it asks whose
                (just Enter = the standard GHOST backup, no account needed).
+    -Find      looks on this PC and any USB stick / other drive for a GHOST backup (folder or ghost-backup zip)
+               and copies the newest one here. No internet needed.
     -Quiet     with -Upload: only upload if already signed in (used after "1 Backup"), never asks anything.
     -Owner X   with -Download: get X's backup.
 #>
-param([switch]$Upload, [switch]$Download, [switch]$NoPause, [switch]$Quiet, [string]$Owner, [string]$Tag = 'backup')
+param([switch]$Find, [switch]$Upload, [switch]$Download, [switch]$NoPause, [switch]$Quiet, [string]$Owner, [string]$Tag = 'backup')
 
 $ErrorActionPreference = 'Continue'   # gh writes progress to stderr; failures are checked by exit code
 $Root = $PSScriptRoot
@@ -95,6 +97,54 @@ function Invoke-Upload {
     Say "DONE - your backup is on GitHub ($who)." Green
 }
 
+# ------------------------------------------------------------------ find: a backup on a USB stick / any drive of this PC
+function Test-GhostManifest([string]$mf) {
+    try { $m = Get-Content -LiteralPath $mf -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
+    if (-not ($m.PSObject.Properties.Name -contains 'Created' -and $m.PSObject.Properties.Name -contains 'Computer' -and $m.PSObject.Properties.Name -contains 'GhostToolboxVersion')) { return $null }
+    $when = [datetime]::MinValue; try { $when = [datetime]$m.Created } catch {}
+    [pscustomobject]@{ When = $when; Pc = $m.Computer }
+}
+function Invoke-Find {
+    Say 'Looking for a backup on this PC and any USB stick...' Cyan
+    $mine = (Join-Path $Root 'Backup').TrimEnd('\')
+    $skip = '\\(Windows|Program Files|Program Files \(x86\)|ProgramData|\$Recycle\.Bin|System Volume Information|Recovery|AppData|node_modules|\.git|XboxGames|SteamLibrary|steamapps|Battle\.net|Call of Duty)(\\|$)'
+    $found = New-Object System.Collections.Generic.List[object]
+    # every drive (USB sticks first), a few folders deep - quick, no full-disk crawl
+    $roots = @(Get-CimInstance Win32_LogicalDisk -ErrorAction SilentlyContinue | Where-Object { $_.DriveType -in 2, 3 } | Sort-Object { if ($_.DriveType -eq 2) { 0 } else { 1 } } | ForEach-Object { $_.DeviceID + '\' })
+    $roots += @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), (Join-Path $env:USERPROFILE 'Downloads'))
+    foreach ($r in ($roots | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)) {
+        $depth = if ($r.Length -le 3) { 5 } else { 4 }
+        foreach ($mf in Get-ChildItem -LiteralPath $r -Recurse -Depth $depth -Filter manifest.json -File -Force -ErrorAction SilentlyContinue) {
+            if ($mf.FullName -match $skip -or $mf.DirectoryName.TrimEnd('\') -ieq $mine) { continue }
+            if (-not (Test-Path (Join-Path $mf.DirectoryName 'files.json'))) { continue }
+            $i = Test-GhostManifest $mf.FullName; if ($i) { $found.Add([pscustomobject]@{ Kind = 'folder'; Path = $mf.DirectoryName; When = $i.When; Pc = $i.Pc }) }
+        }
+        foreach ($z in Get-ChildItem -LiteralPath $r -Recurse -Depth $depth -Filter 'ghost-backup-*.zip' -File -Force -ErrorAction SilentlyContinue) {
+            if ($z.FullName -match $skip) { continue }
+            $w = [datetime]::MinValue; try { $w = [datetime]::ParseExact(($z.BaseName -replace '^ghost-backup-', ''), 'yyyyMMdd-HHmm', $null) } catch { $w = $z.LastWriteTime }
+            $found.Add([pscustomobject]@{ Kind = 'zip'; Path = $z.FullName; When = $w; Pc = '' })
+        }
+    }
+    $best = $found | Sort-Object When -Descending | Select-Object -First 1
+    if (-not $best) { Say 'No backup found on this PC or a USB stick.' DarkGray; return $false }
+    Say "Found a backup from $($best.When.ToString('d MMM yyyy, h:mm tt'))$(if ($best.Pc) { " ($($best.Pc))" }) at: $($best.Path)" Green
+
+    $stage = Join-Path $Root 'Backup_download'
+    Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+    Say 'Copying it here...' Cyan
+    if ($best.Kind -eq 'zip') { Expand-Archive -LiteralPath $best.Path -DestinationPath $stage -Force -ErrorAction Stop }
+    else { robocopy $best.Path $stage /E /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "Could not copy the backup from $($best.Path)." } }
+    if (-not (Test-Path (Join-Path $stage 'manifest.json'))) { Remove-Item $stage -Recurse -Force; throw 'That is not a complete GHOST backup.' }
+    $final = Join-Path $Root 'Backup'; $prev = Join-Path $Root 'Backup_previous'
+    if (Test-Path $final) {
+        if (Test-Path $prev) { Remove-Item $prev -Recurse -Force -ErrorAction Stop }
+        Rename-Item $final 'Backup_previous' -ErrorAction Stop
+    }
+    Rename-Item $stage 'Backup' -ErrorAction Stop
+    Say 'Backup ready.' Green
+    return $true
+}
+
 # ------------------------------------------------------------------ download: this PC's person's backup
 function Invoke-Download {
     $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
@@ -163,7 +213,7 @@ function Invoke-Download {
 }
 
 try {
-    if ($Upload) { Invoke-Upload } elseif ($Download) { Invoke-Download } else { Say 'Use -Upload or -Download.' Yellow }
+    if ($Find) { [void](Invoke-Find) } elseif ($Upload) { Invoke-Upload } elseif ($Download) { Invoke-Download } else { Say 'Use -Upload or -Download.' Yellow }
 } catch {
     Say "FAILED: $($_.Exception.Message)" Red
 }

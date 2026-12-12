@@ -247,6 +247,8 @@ while ($true) {
         }
         '2' {
             # Gets the backup from GitHub if this drive has none, then sets the PC up
+            # no backup here: look on this PC / USB sticks first, then online
+            if (-not (Get-BackupInfo 'Backup')) { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Find -NoPause }
             if (-not (Get-BackupInfo 'Backup')) { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Download -NoPause }
             if (Get-BackupInfo 'Backup') { & (Join-Path $Sys 'Ghost-Restore.ps1') -NoPause }   # asks: browser, VPN, Xbox Accessories (Enter = suggested)
             Wait-Menu

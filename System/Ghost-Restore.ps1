@@ -449,8 +449,6 @@ $GameList = [ordered]@{
     EA       = @{ Id = 'ElectronicArts.EADesktop';    Name = 'EA app';                  Match = '^EA app$';                  Url = 'https://www.ea.com/ea-app' }
     Ubisoft  = @{ Id = 'Ubisoft.Connect';             Name = 'Ubisoft Connect';         Match = '^Ubisoft Connect';          Url = 'https://ubisoftconnect.com/' }
     Rockstar = @{ Id = 'RockstarGames.Launcher';      Name = 'Rockstar Games Launcher'; Match = '^Rockstar Games Launcher';  Url = 'https://www.rockstargames.com/downloads' }
-    GOG      = @{ Id = 'GOG.Galaxy';                  Name = 'GOG GALAXY';              Match = '^GOG GALAXY';               Url = 'https://www.gog.com/galaxy' }
-    Amazon   = @{ Id = 'Amazon.Games';                Name = 'Amazon Games';            Match = '^Amazon Games';             Url = 'https://gaming.amazon.com/' }
 }
 $gKeys = @($GameList.Keys)
 $ChosenGames = $null

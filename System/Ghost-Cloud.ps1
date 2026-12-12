@@ -21,22 +21,42 @@ function Done { if (-not $NoPause) { Write-Host ''; Read-Host '  Press Enter to 
 function Get-Gh {
     $gh = Get-Command gh -ErrorAction SilentlyContinue
     if ($gh) { return $gh.Source }
-    foreach ($p in "$env:ProgramFiles\GitHub CLI\gh.exe", "${env:ProgramFiles(x86)}\GitHub CLI\gh.exe", "$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe") {
+    foreach ($p in "$env:ProgramFiles\GitHub CLI\gh.exe", "${env:ProgramFiles(x86)}\GitHub CLI\gh.exe", "$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe", "$env:TEMP\ghost-gh\bin\gh.exe") {
         if (Test-Path $p) { return $p }
     }
-    Say 'Installing GitHub CLI (needed to reach your private backup)...' Cyan
-    winget install --id GitHub.cli -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
-    foreach ($p in "$env:ProgramFiles\GitHub CLI\gh.exe", "${env:ProgramFiles(x86)}\GitHub CLI\gh.exe", "$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe") {
-        if (Test-Path $p) { return $p }
-    }
-    throw 'Could not install GitHub CLI. Install it from https://cli.github.com and run this again.'
+    # Not installed: fetch the portable GitHub CLI (official release zip, nothing is installed, no winget needed)
+    Say 'Getting GitHub CLI (needed to reach your private backup)...' Cyan
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
+    try {
+        $rel = Invoke-RestMethod 'https://api.github.com/repos/cli/cli/releases/latest' -Headers @{ 'User-Agent' = 'ghost-setup' } -TimeoutSec 30
+        $asset = $rel.assets | Where-Object { $_.name -like '*_windows_amd64.zip' } | Select-Object -First 1
+        $zip = Join-Path $env:TEMP 'ghost-gh.zip'
+        Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing -TimeoutSec 300
+        Remove-Item "$env:TEMP\ghost-gh" -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-Archive $zip "$env:TEMP\ghost-gh" -Force
+        Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    } catch {} finally { $ProgressPreference = $old }
+    if (Test-Path "$env:TEMP\ghost-gh\bin\gh.exe") { return "$env:TEMP\ghost-gh\bin\gh.exe" }
+    throw 'Could not get GitHub CLI - check the internet connection and try again.'
 }
 
+$script:TempLogin = $null
 function Connect-Gh([string]$gh) {
     & $gh auth status *> $null
     if ($LASTEXITCODE -ne 0) {
-        Say 'Sign in to GitHub: a code appears below, and your browser opens to paste it.' Yellow
-        & $gh auth login --hostname github.com --git-protocol https --web
+        # Sign in just for this run, in a throw-away folder: removed again when we're done,
+        # so your GitHub account is NOT left signed in on this PC (e.g. a friend's PC)
+        $script:TempLogin = Join-Path $env:TEMP ('ghost-ghcfg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Force $script:TempLogin | Out-Null
+        $env:GH_CONFIG_DIR = $script:TempLogin
+        Write-Host ''
+        Say 'SIGN IN TO GITHUB (one time):' Yellow
+        Say '  A code appears below. Easiest + safest: on YOUR phone go to  github.com/login/device' White
+        Say '  and type the code there (no password typed on this PC). Then come back here.' White
+        Say '  (Or press Enter when asked and sign in in the browser that opens.)' DarkGray
+        Write-Host ''
+        & $gh auth login --hostname github.com --git-protocol https --web --insecure-storage
         if ($LASTEXITCODE -ne 0) { throw 'GitHub sign-in did not finish.' }
     }
     $login = (& $gh api user --jq .login).Trim()
@@ -44,6 +64,14 @@ function Connect-Gh([string]$gh) {
     "$login/$RepoName"
 }
 
+function Disconnect-Temp([string]$gh) {
+    if (-not $script:TempLogin) { return }
+    & $gh auth logout --hostname github.com *> $null
+    Remove-Item Env:\GH_CONFIG_DIR -ErrorAction SilentlyContinue
+    Remove-Item $script:TempLogin -Recurse -Force -ErrorAction SilentlyContinue
+    $script:TempLogin = $null
+    Say 'Signed GitHub out again on this PC.' DarkGray
+}
 # ------------------------------------------------------------------ upload
 function Invoke-Upload {
     $src = Join-Path $Root 'Backup'
@@ -138,12 +166,14 @@ function Invoke-Download {
         Rename-Item $final 'Backup_previous' -ErrorAction Stop
     }
     Rename-Item $stage 'Backup' -ErrorAction Stop
-    Say 'DONE - the GitHub backup is ready. Now choose 2 in the menu to restore this PC.' Green
+    Say 'DONE - the GitHub backup is on this drive. Restore = option 2.' Green
 }
 
 try {
     if ($Upload) { Invoke-Upload } elseif ($Download) { Invoke-Download } else { Say 'Use -Upload or -Download.' Yellow }
 } catch {
     Say "FAILED: $($_.Exception.Message)" Red
+} finally {
+    if ($script:TempLogin) { Disconnect-Temp (Get-Gh) }
 }
 Done

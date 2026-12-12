@@ -212,9 +212,15 @@ while ($true) {
         }
         '2' {
             if (-not (Get-BackupInfo 'Backup')) {
-                Write-Host '  No backup on this drive yet.' -ForegroundColor Yellow
-                if ((Read-Host '  Get it from your GitHub backup now? Type Y and press Enter').Trim().ToUpper() -eq 'Y') { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Download -NoPause }
+                # No backup on this drive (new PC / friend's PC): one Enter gets it from GitHub and sets the PC up
+                Write-Host ''
+                Write-Host '  No backup on this drive - it will be downloaded from your GitHub backup,' -ForegroundColor Yellow
+                Write-Host '  then THIS PC is set up from it (settings + apps).' -ForegroundColor Yellow
+                if ((Read-Host '  Press Enter to start (N + Enter to cancel)').Trim().ToUpper() -eq 'N') { break }
+                & (Join-Path $Sys 'Ghost-Cloud.ps1') -Download -NoPause
                 if (-not (Get-BackupInfo 'Backup')) { Wait-Menu; break }
+                & (Join-Path $Sys 'Ghost-Restore.ps1') -NoPause
+                Wait-Menu; break
             }
             Write-Host ''
             Write-Host '  This changes settings and installs apps on THIS PC.' -ForegroundColor Yellow

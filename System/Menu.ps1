@@ -159,7 +159,7 @@ function Show-Header {
         Write-Host "    Saved:     $($cur.When)" -ForegroundColor Green
         Write-Host "    From PC:   $($cur.Pc)  ($($cur.Gpu))" -ForegroundColor Gray
     } else {
-        Write-Host '    None on this drive - press 2 to get it from GitHub and set up this PC.' -ForegroundColor Yellow
+        Write-Host '    On GitHub - press 2 and Enter to set up this PC.' -ForegroundColor Yellow
     }
     if ($old) { Write-Host "    Older one: $($old.When)" -ForegroundColor DarkGray }
     if ((Get-UpdateState) -eq 'available') { Write-Host '    A newer GHOST SETUP is on GitHub - press U to update.' -ForegroundColor Yellow }
@@ -183,8 +183,8 @@ while ($true) {
     Write-Host '    1   Save a backup of this PC' -ForegroundColor Cyan
     Write-Host '          Saves all your settings. Your last backup is kept as the "older one".' -ForegroundColor DarkGray
     Write-Host ''
-    Write-Host '    2   Restore this PC from the backup' -ForegroundColor Cyan
-    Write-Host '          Use on a fresh Ghost Spectre install. Safe to run again after a reboot.' -ForegroundColor DarkGray
+    Write-Host '    2   Set up this PC from the backup' -ForegroundColor Cyan
+    Write-Host '          Just press 2 and Enter. It does everything by itself.' -ForegroundColor DarkGray
     Write-Host ''
     Write-Host '    3   Test restore (changes nothing)' -ForegroundColor Cyan
     Write-Host '          Shows what option 2 would do.' -ForegroundColor DarkGray
@@ -195,8 +195,8 @@ while ($true) {
     Write-Host '    5   Open the manual guide' -ForegroundColor Cyan
     Write-Host '    6   Open the logs folder' -ForegroundColor Cyan
     Write-Host '    7   Change app icons (Discord, Steam, Epic...)' -ForegroundColor Cyan
-    Write-Host '    8   Upload my backup to GitHub (locked with your password)' -ForegroundColor Cyan
-    Write-Host '    9   Only download my backup from GitHub (no restore)' -ForegroundColor Cyan
+    Write-Host '    8   Put my backup on GitHub' -ForegroundColor Cyan
+    Write-Host '    9   Get my backup from GitHub' -ForegroundColor Cyan
     Write-Host '    U   Update GHOST SETUP from GitHub' -ForegroundColor Cyan
     Write-Host ''
     Write-Host '    Q   Quit' -ForegroundColor DarkGray
@@ -206,25 +206,13 @@ while ($true) {
     switch ($c) {
         '1' {
             & (Join-Path $Sys 'Ghost-Backup.ps1') -NoPause
-            Write-Host ''
-            if ((Read-Host '  Also upload it to GitHub (locked with your password)? Type Y and press Enter').Trim().ToUpper() -eq 'Y') { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Upload -NoPause }
+            if (Get-Command gh -ErrorAction SilentlyContinue) { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Upload -NoPause }   # your PC: also put it on GitHub
             Wait-Menu
         }
         '2' {
-            if (-not (Get-BackupInfo 'Backup')) {
-                # No backup on this drive (new PC / friend's PC): one Enter gets it from GitHub and sets the PC up
-                Write-Host ''
-                Write-Host '  No backup on this drive - it will be downloaded from your GitHub backup,' -ForegroundColor Yellow
-                Write-Host '  then THIS PC is set up from it (settings + apps).' -ForegroundColor Yellow
-                if ((Read-Host '  Press Enter to start (N + Enter to cancel)').Trim().ToUpper() -eq 'N') { break }
-                & (Join-Path $Sys 'Ghost-Cloud.ps1') -Download -NoPause
-                if (-not (Get-BackupInfo 'Backup')) { Wait-Menu; break }
-                & (Join-Path $Sys 'Ghost-Restore.ps1') -NoPause
-                Wait-Menu; break
-            }
-            Write-Host ''
-            Write-Host '  This changes settings and installs apps on THIS PC.' -ForegroundColor Yellow
-            if ((Read-Host '  Type Y and press Enter to start').Trim().ToUpper() -eq 'Y') { & (Join-Path $Sys 'Ghost-Restore.ps1') -NoPause }
+            # No questions: get the backup from GitHub if this drive has none, then set the PC up
+            if (-not (Get-BackupInfo 'Backup')) { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Download -NoPause }
+            if (Get-BackupInfo 'Backup') { & (Join-Path $Sys 'Ghost-Restore.ps1') -Yes -NoPause }
             Wait-Menu
         }
         '3' { & (Join-Path $Sys 'Ghost-Restore.ps1') -DryRun -Yes -NoPause; Wait-Menu }

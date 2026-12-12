@@ -1,5 +1,5 @@
-// GHOST Toolbox Tray - Ghost Toolbox's minimize AND close (X) buttons send it to the tray (bottom-right, by the clock)
-// instead of the taskbar / closing it. Click the tray icon to bring it back. Right-click the icon > Exit really closes it.
+// GHOST Toolbox Tray - Ghost Toolbox's minimize button sends it to the tray (bottom-right, by the clock)
+// instead of the taskbar. Click the tray icon to bring it back. The X closes Ghost Toolbox normally (untouched).
 // Runs in the background, no window. The mouse watch is ONLY switched on while the Ghost Toolbox window is the
 // active window (never while you play a game).
 using System;
@@ -151,8 +151,8 @@ static class GhostToolboxTray {
             int msg = w.ToInt32();
             if (msg == 0x0201) {   // left button down
                 var m = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); var pt = new Point(m.X, m.Y);
-                bool hit = closeBtn.Contains(pt) || minBtn.Contains(pt);
-                if (!hit && closeBtn.IsEmpty) { int ht = HitTest(watched, m.X, m.Y); hit = ht == 20 || ht == 8; }   // HTCLOSE / HTMINBUTTON
+                bool hit = minBtn.Contains(pt);   // only minimize - the X is left alone and closes it for real
+                if (!hit && minBtn.IsEmpty) { int ht = HitTest(watched, m.X, m.Y); hit = ht == 8; }   // HTMINBUTTON
                 if (hit) { swallowUp = true; IntPtr h = watched; ui.BeginInvoke((Action)(() => ToTray(h))); return (IntPtr)1; }
             } else if (msg == 0x0202 && swallowUp) { swallowUp = false; return (IntPtr)1; }   // its button-up too
         }

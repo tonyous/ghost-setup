@@ -156,8 +156,10 @@ function Invoke-Download {
         if (-not $who) { $who = Get-Login (Find-Gh); $fromLogin = [bool]$who }
         if (-not $who) {
             Write-Host ''
-            Say 'Whose backup? Type your GitHub name if you saved your own,' Cyan
-            $a = Read-Host '  or just press Enter for the standard GHOST backup'
+            Say 'No backup found on this PC or a USB stick - getting one online.' Cyan
+            Say 'Not sure what this means? Just press Enter (the standard GHOST setup, no account needed).' Gray
+            Say 'Only if you saved your own backup online before: type your GitHub name.' DarkGray
+            $a = Read-Host '  Enter = standard GHOST setup'
             $who = if ($a.Trim()) { $a.Trim().TrimStart('@') } else { $MainOwner }
         }
         $target = Get-BackupRepo $who

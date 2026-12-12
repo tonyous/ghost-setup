@@ -97,8 +97,11 @@ function Write-GhostBanner([string]$Mode) {
 }
 function Write-GhostStep([int]$Num, [string]$Title) {
     Write-Host ''
+    if (-not $script:GhostStart) { $script:GhostStart = Get-Date }
     Write-Host ('  [ {0:D2} / {1:D2} ] ' -f $Num, $TotalSteps) -NoNewline -ForegroundColor Red
-    Write-Host ('>> ' + $Title.ToUpper()) -ForegroundColor White
+    Write-Host ('>> ' + $Title.ToUpper()) -NoNewline -ForegroundColor White
+    $mins = [int]((Get-Date) - $script:GhostStart).TotalMinutes
+    Write-Host ("   (step $Num of $TotalSteps" + $(if ($mins -gt 0) { " - running $mins min" } else { '' }) + ')') -ForegroundColor DarkGray
     Write-Host ('  ' + ('-' * 64)) -ForegroundColor DarkGray
 }
 function Add-Result([string]$Status, [string]$Area, [string]$Detail) {
@@ -212,7 +215,7 @@ function Get-Download([string]$Url, [string]$Name, [int]$MinMB) {
     New-Item -ItemType Directory -Force -Path $Installers | Out-Null
     $out = Join-Path $Installers $Name
     if ((Test-Path $out) -and (Get-Item $out).Length -ge $MinMB * 1MB) { return $out }
-    Write-Host "             downloading $Name..." -ForegroundColor DarkGray
+    Write-Host "             downloading $Name... (can take a few minutes - not frozen)" -ForegroundColor DarkGray
     & curl.exe -L --fail --retry 3 -s -A 'Mozilla/5.0' -o $out $Url
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out) -or (Get-Item $out).Length -lt $MinMB * 1MB) {
         Remove-Item $out -Force -ErrorAction SilentlyContinue
@@ -449,6 +452,17 @@ else {
     $WantOpenCode = $a.Trim() -match '^(y|yes)$'
 }
 if ($WantOpenCode) { Add-Result 'OK' 'Apps' 'OpenCode will be installed (free DeepSeek, max effort)' } else { Add-Result 'INFO' 'Apps' 'OpenCode not chosen - skipped' }
+
+# One question instead of one per step: Enter = do everything by itself
+if (-not $script:YesAll -and -not $DryRun) {
+    Write-Host ''
+    Write-Host '    READY. GHOST SETUP now sets up this PC by itself (about 20-40 minutes).' -ForegroundColor Green
+    Write-Host '      Downloads can sit still for a few minutes - that is normal, it is not frozen.' -ForegroundColor DarkGray
+    Write-Host '      Press Enter to do everything (best), or N to choose each step yourself.' -ForegroundColor DarkGray
+    $a = Read-Host '    Enter = do everything, N = choose each step'
+    if (-not ($a.Trim() -match '^(n|no)$')) { $script:YesAll = $true; Write-Host '    Doing everything - you can leave the PC now.' -ForegroundColor Green }
+    else { Write-Host '    OK - before each step: Enter = do it, N = skip it, A = do the rest without asking.' -ForegroundColor Cyan }
+}
 
 # ---------------------------------------------------------------- 02
 if (Enter-GhostStep 2 'Apps (winget -> offline installer -> manual link)') {
@@ -1295,7 +1309,7 @@ if (Test-Path 'C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE') {
             $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
             Register-ScheduledTask -TaskName 'GHOST Toolbox Tray' -Action $act -Trigger $trg -Principal $pr -Settings $set -Description 'Minimizing Ghost Toolbox sends it to the tray' -Force | Out-Null
             Start-ScheduledTask 'GHOST Toolbox Tray'; Start-Sleep -Seconds 2
-            if (Get-Process GhostToolboxTray -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Toolbox Tray' 'Minimize and close (X) now send Ghost Toolbox to the tray - running + starts with Windows' }
+            if (Get-Process GhostToolboxTray -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Toolbox Tray' 'Minimizing Ghost Toolbox now sends it to the tray (X still closes it) - running + starts with Windows' }
             else { Add-Result 'WARN' 'Toolbox Tray' 'Installed but not running yet - it starts at next sign-in' }
         } else { Add-Result 'FAIL' 'Toolbox Tray' 'Could not build GhostToolboxTray.exe' }
     }
@@ -1427,12 +1441,14 @@ else {
     # 2) you pick the look of each app (close the window = keep the originals) - always asked
     Write-Host ''
     Write-Host '    PICK YOUR LOOK: please wait, the app icons window is loading (this can take a little while)...' -ForegroundColor Cyan
+    Write-Host '      Click a look you like - or just close the window to keep the normal icons.' -ForegroundColor DarkGray
     $aiRes = @(& $aiTool -Pick -Quiet)[-1]
     if (-not $aiRes -or $aiRes -eq 'skip') { Add-Result 'OK' 'Icons' 'App icons: originals kept' }
     else { Add-Result 'OK' 'Icons' "App icons: $aiRes (kept after app updates)" }
     # 3) you pick the taskbar Start button (close the window = normal Windows one)
     if ((Test-Path $sbTool) -and (Get-InstalledApp '^StartAllBack$')) {
         Write-Host '    PICK YOUR LOOK: please wait, the Start button window is loading...' -ForegroundColor Cyan
+        Write-Host '      Click one you like - or just close the window to keep the normal Start button.' -ForegroundColor DarkGray
         $orbBefore = (Get-ItemProperty 'HKCU:\Software\StartIsBack' -ErrorAction SilentlyContinue).OrbBitmap
         $sbRes = @(& $sbTool -Pick -Quiet)[-1]
         if (-not $sbRes -or $sbRes -eq 'skip') { Add-Result 'OK' 'StartAllBack' 'Start button: normal Windows one' }
@@ -1551,4 +1567,6 @@ if ($restartNow) {
     Restart-Computer -Force
     exit 0
 }
+# the few things left for the person: open the list by itself so it can't be missed
+if (-not $DryRun -and $script:ManualTodo.Count -and (Test-Path $todoFile)) { try { Start-Process notepad.exe -ArgumentList "`"$todoFile`"" } catch {} }
 if (-not $NoPause) { Read-Host '    Press Enter to close' | Out-Null }

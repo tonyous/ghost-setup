@@ -1,41 +1,69 @@
 ﻿GHOST SPECTRE // SETUP
 ======================
 
-Double-click  GHOST SETUP.bat  - that is the only file you need.
-Click Yes when Windows asks for permission. A menu opens:
+Sets up a fresh Ghost Spectre Windows by itself: apps, the newest
+graphics driver, game settings and tweaks. Free, no account needed.
 
-  1  Save a backup of this PC
-       Do this after you change anything (new driver, new COD config,
-       new Afterburner curve...). Your last backup is kept as the
-       "older one", so a bad backup never wipes a good one.
 
-  2  Restore this PC from the backup
-       Do this on a fresh Ghost Spectre install. It installs your apps,
-       the newest NVIDIA driver, and puts all your settings back.
-       Reboot when it says so, then choose 2 again to finish.
-       Before each part it asks:  [Y]es  [N]o  [A] yes to all
-       Press Enter (or Y) to do that part, N to skip it, or A to do
-       that part and every part after it without asking again.
-       At the start it also asks which browser you want, and whether to
-       install Proton VPN (free VPN - you sign in to it yourself).
+FIRST TIME - 3 STEPS
+--------------------
 
-  3  Test restore - shows what 2 would do, changes nothing.
+1. If you downloaded a zip file: right-click it > "Extract All..." >
+   "Extract". (It will not start from inside the zip.)
 
-  4  Restore from the OLDER backup - only if the newest one went wrong.
+2. Open the folder and double-click  GHOST SETUP.bat
+     - Blue box "Windows protected your PC"?  Click "More info",
+       then "Run anyway".
+     - Windows asks "Do you want to allow this app...?"  Click "Yes".
 
-  7  Change icons - Discord, Steam, Epic, Battle.net, Xbox, NVIDIA, AMP,
-       Chrome, PowerShell, File Explorer and more, plus Folders, zip files,
-       This PC and the Recycle Bin: one look for all or a
-       different look per app. Kept after the apps update.
+3. Press  2  and  Enter.
+     - It asks a few short questions (browser, VPN...). Just pressing
+       Enter is always fine.
+     - Then press Enter once more and it does everything by itself
+       (about 20-40 minutes). Downloads can sit still for a few
+       minutes - that is normal.
+     - It restarts the PC once and carries on by itself after you
+       sign back in.
+     - Near the end two windows let you pick a look for your icons and
+       Start button. Pick one, or just close them to keep the normal look.
+     - When it is done, a short to-do list opens by itself with the few
+       things only you can do (like signing in to your apps).
 
-  U  Update GHOST SETUP from GitHub - gets the newest scripts.
-       Your backups are never touched. The menu tells you when
-       an update is waiting.
+That's it.
 
-The menu always shows when your backup was saved and from which PC.
 
-When a restore finishes, open GHOST-RESTORE-TODO.txt on your Desktop
-for the few things that must be done by hand.
+LATER
+-----
 
-Keep this whole folder on the E: drive (never on C: - reinstalling
-Windows wipes C:). Do not move or rename things inside the System folder.
+  1   Save a backup of this PC - your apps and settings, so the next
+      fresh Windows install gets them back. It is saved in this folder.
+      It asks if you also want it online (needs a free GitHub account).
+      Just press Enter to skip that.
+
+  2   Press 2 again any time to check everything - for example after you
+      install Call of Duty, so its settings get put in.
+
+  M   More options: change icons, a test run that changes nothing, the
+      older backup, online backup, update GHOST SETUP, the manual guide.
+
+GHOST SETUP updates itself when it opens.
+
+
+KEEP THIS FOLDER SAFE
+---------------------
+
+Reinstalling Windows wipes the C: drive. Keep this folder on a USB stick
+or a second drive (D:, E:...). If you only have C:, copy the folder to a
+USB stick before you reinstall Windows - option 2 finds it there by itself.
+
+Do not move or rename things inside the System folder.
+
+
+EXTRAS
+------
+
+If you said Yes to OpenCode (free AI helper), "PC Tune-Up prompt for
+OpenCode" is on your Desktop. It updates drivers and makes the PC fast,
+with a restore point and a one-click undo. How to use it is at the top
+of that file (open OpenCode with right-click > "Run as administrator",
+then copy everything between the two lines and paste it in).

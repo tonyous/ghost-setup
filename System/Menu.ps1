@@ -183,7 +183,7 @@ function Show-Header {
         Write-Host "    Saved:     $($cur.When)" -ForegroundColor Green
         Write-Host "    From PC:   $($cur.Pc)  ($($cur.Gpu))" -ForegroundColor Gray
     } else {
-        Write-Host '    On GitHub - press 2 and Enter to set up this PC.' -ForegroundColor Yellow
+        Write-Host '    None yet - that is fine. Press 2 and Enter to set up this PC.' -ForegroundColor Yellow
     }
     if ($old) { Write-Host "    Older one: $($old.When)" -ForegroundColor DarkGray }
     if ((Get-UpdateState) -eq 'available') { Write-Host '    A newer GHOST SETUP is on GitHub - press U to update.' -ForegroundColor Yellow }
@@ -210,23 +210,28 @@ while ($true) {
     Write-Host '  WHAT DO YOU WANT TO DO?' -ForegroundColor White
     Write-Host ''
     Write-Host '    1   Save a backup of this PC' -ForegroundColor Cyan
-    Write-Host '          Saves all your settings. Your last backup is kept as the "older one".' -ForegroundColor DarkGray
+    Write-Host '          Saves your apps and settings, for the next fresh Windows install.' -ForegroundColor DarkGray
     Write-Host ''
-    Write-Host '    2   Set up this PC from the backup' -ForegroundColor Cyan
-    Write-Host '          Just press 2 and Enter. It does everything by itself.' -ForegroundColor DarkGray
+    Write-Host '    2   Set up this PC  (new here? press this)' -ForegroundColor Cyan
+    Write-Host '          Just press 2 and Enter. It does everything by itself, also after Windows restarts.' -ForegroundColor DarkGray
     Write-Host ''
-    Write-Host '    3   Test restore (changes nothing)' -ForegroundColor Cyan
-    Write-Host '          Shows what option 2 would do.' -ForegroundColor DarkGray
-    Write-Host ''
-    Write-Host '    4   Restore from the OLDER backup' -ForegroundColor Cyan
-    Write-Host '          Only if the newest backup went wrong.' -ForegroundColor DarkGray
-    Write-Host ''
-    Write-Host '    5   Open the manual guide' -ForegroundColor Cyan
-    Write-Host '    6   Open the logs folder' -ForegroundColor Cyan
-    Write-Host '    7   Change app icons + Start button' -ForegroundColor Cyan
-    Write-Host '    8   Put my backup on GitHub' -ForegroundColor Cyan
-    Write-Host '    9   Get my backup from GitHub' -ForegroundColor Cyan
-    Write-Host '    U   Update GHOST SETUP from GitHub' -ForegroundColor Cyan
+    if ($script:ShowMore) {
+        Write-Host '    3   Test restore (changes nothing)' -ForegroundColor Cyan
+        Write-Host '          Shows what option 2 would do.' -ForegroundColor DarkGray
+        Write-Host ''
+        Write-Host '    4   Restore from the OLDER backup' -ForegroundColor Cyan
+        Write-Host '          Only if the newest backup went wrong.' -ForegroundColor DarkGray
+        Write-Host ''
+        Write-Host '    5   Open the manual guide' -ForegroundColor Cyan
+        Write-Host '    6   Open the logs folder' -ForegroundColor Cyan
+        Write-Host '    7   Change app icons + Start button' -ForegroundColor Cyan
+        Write-Host '    8   Put my backup on GitHub' -ForegroundColor Cyan
+        Write-Host '    9   Get my backup from GitHub' -ForegroundColor Cyan
+        Write-Host '    U   Update GHOST SETUP from GitHub' -ForegroundColor Cyan
+        Write-Host '    M   Fewer options' -ForegroundColor DarkGray
+    } else {
+        Write-Host '    M   More options (icons, test run, online backup, update...)' -ForegroundColor DarkGray
+    }
     Write-Host ''
     Write-Host '    Q   Quit' -ForegroundColor DarkGray
     Write-Host ''
@@ -286,6 +291,7 @@ while ($true) {
             }
             $script:UpdState = 'current'; Wait-Menu
         }
+        'M' { $script:ShowMore = -not $script:ShowMore }
         'Q' { exit }
     }
 }

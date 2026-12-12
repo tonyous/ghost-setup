@@ -29,6 +29,7 @@ param(
     [string]$Browser,
     [string]$Vpn,          # Y / N: install Proton VPN without asking (default: what the backed-up PC had)
     [string]$Xbox,         # Y / N: install Xbox Accessories without asking (default: asked, Enter = Y)
+    [string]$OpenCode,     # Y / N: install OpenCode (free AI helper, free DeepSeek model) without asking (default: asked, Enter = N)
     [string]$SkipSteps,    # e.g. "3,5" - steps to skip without asking (used after the restart)
     [switch]$Resumed,      # set by the after-restart task (internal)
     [switch]$NoRestart     # never restart the PC by itself
@@ -44,6 +45,7 @@ if (-not $isAdmin) {
     if ($Browser) { $argLine += " -Browser `"$Browser`"" }
     if ($Vpn) { $argLine += " -Vpn $Vpn" }
 if ($Xbox) { $argLine += " -Xbox $Xbox" }
+
     if ($SkipSteps) { $argLine += " -SkipSteps `"$SkipSteps`"" }
     Start-Process powershell.exe -Verb RunAs -ArgumentList $argLine
     exit
@@ -430,6 +432,17 @@ else {
 }
 if ($WantXboxAcc) { Add-Result 'OK' 'Apps' 'Xbox Accessories will be installed' } else { Add-Result 'INFO' 'Apps' 'Xbox Accessories not chosen - skipped' }
 
+# OpenCode (free AI coding helper) with the free DeepSeek model at max effort - always asked, Enter = No
+if ($OpenCode) { $WantOpenCode = $OpenCode -match '^(y|yes|1|true)$' }
+elseif ($DryRun) { $WantOpenCode = $true }
+else {
+    Write-Host ''
+    Write-Host '    Install OpenCode? (free AI helper - uses the free DeepSeek model, no account needed)' -ForegroundColor Cyan
+    $a = Read-Host '    Y = yes, N = no  (just press Enter for N)'
+    $WantOpenCode = $a.Trim() -match '^(y|yes)$'
+}
+if ($WantOpenCode) { Add-Result 'OK' 'Apps' 'OpenCode will be installed (free DeepSeek, max effort)' } else { Add-Result 'INFO' 'Apps' 'OpenCode not chosen - skipped' }
+
 # ---------------------------------------------------------------- 02
 if (Enter-GhostStep 2 'Apps (winget -> offline installer -> manual link)') {
 $apps = @(
@@ -534,6 +547,34 @@ else {
             $lnk = $sh.CreateShortcut($lnkPath); $lnk.TargetPath = $occtExe; $lnk.WorkingDirectory = $occtDir; $lnk.Description = 'OCCT - stability test'; $lnk.Save()
         }
         if (Test-Path "$env:PUBLIC\Desktop\OCCT.lnk") { Add-Result 'OK' 'Apps' 'OCCT shortcut on the desktop' }
+    }
+    # OpenCode (only if picked at the start): official installer from opencode.ai (signed by Anomaly Innovations),
+    # then its settings: the free DeepSeek model (no account, no key) at max effort
+    if ($WantOpenCode) {
+        $ocExe = @("$env:LOCALAPPDATA\Programs\ai.opencode.desktop\OpenCode.exe", "$env:ProgramFiles\OpenCode\OpenCode.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($ocExe) { Add-Result 'OK' 'Apps' 'OpenCode - already installed' }
+        elseif (Test-Live 'Apps' 'download + install OpenCode') {
+            $dl = if ($online) { Get-Download 'https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-win-x64.exe' 'OpenCode-Setup.exe' 50 } else { $null }
+            $sig = if ($dl) { Get-AuthenticodeSignature $dl } else { $null }
+            if ($sig -and $sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'Anomaly Innovations') {
+                Write-Host '             installing OpenCode...' -ForegroundColor DarkGray
+                Start-Process -FilePath $dl -ArgumentList '/S' -Wait
+                $ocExe = @("$env:LOCALAPPDATA\Programs\ai.opencode.desktop\OpenCode.exe", "$env:ProgramFiles\OpenCode\OpenCode.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+            }
+            if ($ocExe) { Add-Result 'OK' 'Apps' 'OpenCode - installed + verified' }
+            else { Add-Result 'FAIL' 'Apps' 'OpenCode - could not install automatically'; Add-Manual 'Apps' 'Download OpenCode from https://opencode.ai/download' }
+        }
+        if (Test-Live 'Apps' 'OpenCode settings: free DeepSeek V4.1 Flash, max effort') {
+            $ocDir = Join-Path $env:USERPROFILE '.config\opencode'; $ocCfg = Join-Path $ocDir 'opencode.json'
+            $cfgHas = (Test-Path $ocCfg) -and ((Get-Content $ocCfg -Raw) -match '"model"\s*:')
+            if ($cfgHas -and (Get-Content $ocCfg -Raw) -notmatch 'deepseek-v4\.1-flash-free') { Add-Result 'OK' 'Apps' 'OpenCode settings - you already picked your own model, left as is' }
+            else {
+                New-Item -ItemType Directory -Force $ocDir | Out-Null
+                $json = '{' + "`n" + '  "$schema": "https://opencode.ai/config.json",' + "`n" + '  "model": { "providerID": "opencode", "model": "deepseek-v4.1-flash-free", "variant": "max" }' + "`n" + '}' + "`n"
+                [IO.File]::WriteAllText($ocCfg, $json, (New-Object Text.UTF8Encoding $false))
+                Add-Result 'OK' 'Apps' 'OpenCode set to the free DeepSeek V4.1 Flash model, max effort'
+            }
+        }
     }
     # Xbox Accessories (only if picked at the start)
     if ($WantXboxAcc) {
@@ -1475,6 +1516,7 @@ if (-not $DryRun -and -not $Resumed -and -not $NoRestart -and ($script:NeedsRebo
         $argLine += " -Browser `"$(if ($ChosenBrowsers.Count) { $ChosenBrowsers -join ',' } else { 'None' })`""
         $argLine += " -Vpn $(if ($WantVpn) { 'Y' } else { 'N' })"   # the after-restart part does not ask again
 $argLine += " -Xbox $(if ($WantXboxAcc) { 'Y' } else { 'N' })"
+$argLine += " -OpenCode $(if ($WantOpenCode) { 'Y' } else { 'N' })"
         try {
             $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
             $tr = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"

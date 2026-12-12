@@ -1,179 +1,202 @@
 <#
-    GHOST SPECTRE // BACKUP ON GITHUB
-    -Upload    puts the "Backup" folder on GitHub, in a PRIVATE repo only you can see
-    -Download  gets the newest one back (use it on a fresh Windows before "Restore")
+    GHOST SPECTRE // BACKUP ON GITHUB (password-locked)
+    -Upload    (your PC)  zips the "Backup" folder, locks it with YOUR password (AES-256) and puts it
+                          on the GHOST SETUP GitHub page. Needs your GitHub sign-in (already on your PC).
+    -Download  (any PC)   downloads it - no GitHub account or sign-in - and asks for the password.
 
-    The backup holds your account picture, CoD settings and app settings, so it never goes in
-    the public ghost-setup repo. It goes in <your GitHub name>/ghost-setup-backup (private),
-    as a zip on a release (zips can be up to 2 GB there; normal repo files can't be over 100 MB).
+    The file is public but encrypted: without the password it is unreadable noise.
+    Your password is never uploaded. On your PC it is remembered (Windows-protected, this user only)
+    so later uploads don't ask again.
 #>
-param([switch]$Upload, [switch]$Download, [switch]$NoPause)
+param([switch]$Upload, [switch]$Download, [switch]$NoPause, [string]$Password, [string]$Tag = 'backup')
 
 $ErrorActionPreference = 'Continue'   # gh writes progress to stderr; failures are checked by exit code
-$Root     = $PSScriptRoot
-$RepoName = 'ghost-setup-backup'
-$Keep     = 3          # how many backups to keep on GitHub (oldest are removed)
+$Root    = $PSScriptRoot
+$KeyFile = Join-Path $Root 'cloud-key.dat'            # your password, Windows-protected (never on GitHub)
+$Repo    = 'tonyous/ghost-setup'
+try { $c = Get-Content (Join-Path $Root 'update.json') -Raw | ConvertFrom-Json; if ($c.Repo) { $Repo = $c.Repo } } catch {}
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Add-Type -AssemblyName System.Security
 
 function Say([string]$t, [string]$c = 'Gray') { Write-Host "  $t" -ForegroundColor $c }
 function Done { if (-not $NoPause) { Write-Host ''; Read-Host '  Press Enter to close' | Out-Null } }
+function Get-Plain([Security.SecureString]$s) { [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
 
-# ------------------------------------------------------------------ GitHub CLI + sign-in
+# ------------------------------------------------------------------ AES-256 lock / unlock
+# File: "GHOSTENC1" | salt 16 | iv 16 | AES-256-CBC data | HMAC-SHA256 32 (over everything before it)
+$Magic = [Text.Encoding]::ASCII.GetBytes('GHOSTENC1')
+function Get-Keys([string]$pw, [byte[]]$salt) {
+    $kdf = New-Object Security.Cryptography.Rfc2898DeriveBytes($pw, $salt, 300000, [Security.Cryptography.HashAlgorithmName]::SHA256)
+    $k = $kdf.GetBytes(64); $kdf.Dispose()
+    @{ Enc = [byte[]]$k[0..31]; Mac = [byte[]]$k[32..63] }
+}
+function Lock-File([string]$in, [string]$out, [string]$pw) {
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $salt = New-Object byte[] 16; $iv = New-Object byte[] 16; $rng.GetBytes($salt); $rng.GetBytes($iv)
+    $k = Get-Keys $pw $salt
+    $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = $k.Enc; $aes.IV = $iv
+    $tmpOut = "$out.part"
+    $fo = [IO.File]::Create($tmpOut)
+    $fo.Write($Magic, 0, $Magic.Length); $fo.Write($salt, 0, 16); $fo.Write($iv, 0, 16)
+    $cs = New-Object Security.Cryptography.CryptoStream($fo, $aes.CreateEncryptor(), 'Write')
+    $fi = [IO.File]::OpenRead($in); $fi.CopyTo($cs); $fi.Close(); $cs.FlushFinalBlock(); $cs.Close()   # also closes $fo
+    $aes.Dispose()
+    # MAC over everything written so far, appended at the end
+    $h = New-Object Security.Cryptography.HMACSHA256(, $k.Mac)
+    $fr = [IO.File]::OpenRead($tmpOut); $mac = $h.ComputeHash($fr); $fr.Close()
+    $fa = [IO.File]::Open($tmpOut, 'Append'); $fa.Write($mac, 0, 32); $fa.Close()
+    Move-Item $tmpOut $out -Force
+}
+# returns $true, or $false when the password is wrong / the file is damaged (nothing written then)
+function Unlock-File([string]$in, [string]$out, [string]$pw) {
+    $fi = [IO.File]::OpenRead($in)
+    try {
+        $len = $fi.Length; if ($len -lt ($Magic.Length + 32 + 16 + 32)) { return $false }
+        $head = New-Object byte[] ($Magic.Length + 32); [void]$fi.Read($head, 0, $head.Length)
+        for ($i = 0; $i -lt $Magic.Length; $i++) { if ($head[$i] -ne $Magic[$i]) { return $false } }
+        $salt = [byte[]]$head[$Magic.Length..($Magic.Length + 15)]; $iv = [byte[]]$head[($Magic.Length + 16)..($Magic.Length + 31)]
+        $k = Get-Keys $pw $salt
+        # check the MAC first: wrong password or damaged download -> stop before writing anything
+        $h = New-Object Security.Cryptography.HMACSHA256(, $k.Mac)
+        $fi.Position = 0; $buf = New-Object byte[] 1048576; $left = $len - 32
+        while ($left -gt 0) { $n = $fi.Read($buf, 0, [int][Math]::Min($buf.Length, $left)); [void]$h.TransformBlock($buf, 0, $n, $null, 0); $left -= $n }
+        [void]$h.TransformFinalBlock((New-Object byte[] 0), 0, 0)
+        $want = New-Object byte[] 32; [void]$fi.Read($want, 0, 32)
+        if ([Convert]::ToBase64String($h.Hash) -ne [Convert]::ToBase64String($want)) { return $false }
+        # decrypt
+        $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = $k.Enc; $aes.IV = $iv
+        $fi.Position = $Magic.Length + 32; $fo = [IO.File]::Create($out)
+        $cs = New-Object Security.Cryptography.CryptoStream($fo, $aes.CreateDecryptor(), 'Write')
+        $left = $len - 32 - $fi.Position
+        while ($left -gt 0) { $n = $fi.Read($buf, 0, [int][Math]::Min($buf.Length, $left)); $cs.Write($buf, 0, $n); $left -= $n }
+        $cs.FlushFinalBlock(); $cs.Close(); $aes.Dispose()
+        return $true
+    } finally { $fi.Close() }
+}
+
+# ------------------------------------------------------------------ password (your PC)
+function Get-SavedPassword {
+    if ($Password) { return $Password }
+    if (Test-Path $KeyFile) {
+        try { return [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($KeyFile), $null, 'CurrentUser')) } catch {}
+    }
+    Write-Host ''
+    Say 'Choose a password for your GitHub backup.' Yellow
+    Say 'You type it on the new / friend''s PC to unlock the backup. Don''t lose it - it can''t be recovered.' Gray
+    while ($true) {
+        $a = Get-Plain (Read-Host '  Password' -AsSecureString)
+        if ($a.Length -lt 6) { Say 'At least 6 characters, please.' Red; continue }
+        $b = Get-Plain (Read-Host '  Same password again' -AsSecureString)
+        if ($a -ne $b) { Say 'They don''t match - try again.' Red; continue }
+        break
+    }
+    [IO.File]::WriteAllBytes($KeyFile, [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($a), $null, 'CurrentUser'))
+    Say 'Password remembered on this PC (Windows-protected) - you won''t be asked again here.' DarkGray
+    $a
+}
+
 function Get-Gh {
     $gh = Get-Command gh -ErrorAction SilentlyContinue
     if ($gh) { return $gh.Source }
-    foreach ($p in "$env:ProgramFiles\GitHub CLI\gh.exe", "${env:ProgramFiles(x86)}\GitHub CLI\gh.exe", "$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe", "$env:TEMP\ghost-gh\bin\gh.exe") {
-        if (Test-Path $p) { return $p }
-    }
-    # Not installed: fetch the portable GitHub CLI (official release zip, nothing is installed, no winget needed)
-    Say 'Getting GitHub CLI (needed to reach your private backup)...' Cyan
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
-    try {
-        $rel = Invoke-RestMethod 'https://api.github.com/repos/cli/cli/releases/latest' -Headers @{ 'User-Agent' = 'ghost-setup' } -TimeoutSec 30
-        $asset = $rel.assets | Where-Object { $_.name -like '*_windows_amd64.zip' } | Select-Object -First 1
-        $zip = Join-Path $env:TEMP 'ghost-gh.zip'
-        Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing -TimeoutSec 300
-        Remove-Item "$env:TEMP\ghost-gh" -Recurse -Force -ErrorAction SilentlyContinue
-        Expand-Archive $zip "$env:TEMP\ghost-gh" -Force
-        Remove-Item $zip -Force -ErrorAction SilentlyContinue
-    } catch {} finally { $ProgressPreference = $old }
-    if (Test-Path "$env:TEMP\ghost-gh\bin\gh.exe") { return "$env:TEMP\ghost-gh\bin\gh.exe" }
-    throw 'Could not get GitHub CLI - check the internet connection and try again.'
+    foreach ($p in "$env:ProgramFiles\GitHub CLI\gh.exe", "${env:ProgramFiles(x86)}\GitHub CLI\gh.exe", "$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe") { if (Test-Path $p) { return $p } }
+    throw 'Uploading needs GitHub CLI signed in on this PC (cli.github.com). Downloading does not.'
 }
 
-$script:TempLogin = $null
-function Connect-Gh([string]$gh) {
-    & $gh auth status *> $null
-    if ($LASTEXITCODE -ne 0) {
-        # Sign in just for this run, in a throw-away folder: removed again when we're done,
-        # so your GitHub account is NOT left signed in on this PC (e.g. a friend's PC)
-        $script:TempLogin = Join-Path $env:TEMP ('ghost-ghcfg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-        New-Item -ItemType Directory -Force $script:TempLogin | Out-Null
-        $env:GH_CONFIG_DIR = $script:TempLogin
-        Write-Host ''
-        Say 'SIGN IN TO GITHUB (one time):' Yellow
-        Say '  A code appears below. Easiest + safest: on YOUR phone go to  github.com/login/device' White
-        Say '  and type the code there (no password typed on this PC). Then come back here.' White
-        Say '  (Or press Enter when asked and sign in in the browser that opens.)' DarkGray
-        Write-Host ''
-        & $gh auth login --hostname github.com --git-protocol https --web --insecure-storage
-        if ($LASTEXITCODE -ne 0) { throw 'GitHub sign-in did not finish.' }
-    }
-    $login = (& $gh api user --jq .login).Trim()
-    if (-not $login) { throw 'Could not read your GitHub name.' }
-    "$login/$RepoName"
-}
-
-function Disconnect-Temp([string]$gh) {
-    if (-not $script:TempLogin) { return }
-    & $gh auth logout --hostname github.com *> $null
-    Remove-Item Env:\GH_CONFIG_DIR -ErrorAction SilentlyContinue
-    Remove-Item $script:TempLogin -Recurse -Force -ErrorAction SilentlyContinue
-    $script:TempLogin = $null
-    Say 'Signed GitHub out again on this PC.' DarkGray
-}
-# ------------------------------------------------------------------ upload
+# ------------------------------------------------------------------ upload (your PC)
 function Invoke-Upload {
-    $src = Join-Path $Root 'Backup'
-    $mf  = Join-Path $src 'manifest.json'
+    $src = Join-Path $Root 'Backup'; $mf = Join-Path $src 'manifest.json'
     if (-not (Test-Path $mf)) { throw 'There is no backup yet - choose 1 in the menu first.' }
     $m = Get-Content $mf -Raw -ErrorAction Stop | ConvertFrom-Json
-    $when = (Get-Item $mf).LastWriteTime
-    try { $when = [datetime]$m.Created } catch {}
-    $tag  = 'backup-' + $when.ToString('yyyyMMdd-HHmm')
+    $when = (Get-Item $mf).LastWriteTime; try { $when = [datetime]$m.Created } catch {}
+    $gh = Get-Gh
+    & $gh auth status *> $null
+    if ($LASTEXITCODE -ne 0) { & $gh auth login --hostname github.com --git-protocol https --web; if ($LASTEXITCODE -ne 0) { throw 'GitHub sign-in did not finish.' } }
+    $pw = Get-SavedPassword
 
-    $gh = Get-Gh; $repo = Connect-Gh $gh
-    & $gh repo view $repo *> $null
-    if ($LASTEXITCODE -ne 0) {
-        Say "Creating your PRIVATE repo $repo ..." Cyan
-        & $gh repo create $repo --private --description 'Ghost Spectre PC backup (private). Restore it with GHOST SETUP, option 9.' | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Could not create $repo." }
-    }
-    if ((& $gh repo view $repo --json isPrivate --jq .isPrivate).Trim() -ne 'true') {
-        throw "$repo is PUBLIC - not uploading your backup there. Make it private on GitHub first."
-    }
-    # GitHub can't hold releases in an empty repo: give it a README first
-    & $gh api "repos/$repo/commits?per_page=1" *> $null
-    if ($LASTEXITCODE -ne 0) {
-        $readme = "# Ghost Spectre PC backup (private)`n`nEach release holds one backup zip. On a new Windows: open GHOST SETUP, choose 9 (get my backup from GitHub), then 2 (restore).`n"
-        $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($readme))
-        & $gh api -X PUT "repos/$repo/contents/README.md" -f message='Add README' -f content=$b64 *> $null
-        if ($LASTEXITCODE -ne 0) { throw "Could not set up $repo." }
-    }
-    & $gh release view $tag --repo $repo *> $null
-    if ($LASTEXITCODE -eq 0) { Say "This backup ($tag) is already on GitHub - nothing to do." Green; return }
-
-    $zip = Join-Path $env:TEMP "ghost-$tag.zip"
-    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    $stamp = $when.ToString('yyyyMMdd-HHmm'); $name = "ghost-backup-$stamp.enc"
+    $zip = Join-Path $env:TEMP "ghost-backup-$stamp.zip"; $enc = Join-Path $env:TEMP $name; $chk = "$zip.check"
+    Remove-Item $zip, $enc, $chk -Force -ErrorAction SilentlyContinue
     Say 'Zipping the backup...' Cyan
     $7z = @((Get-Command 7z -ErrorAction SilentlyContinue).Source, "$env:ProgramFiles\7-Zip\7z.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
     if ($7z) { & $7z a -tzip -mx=5 $zip "$src\*" | Out-Null; if ($LASTEXITCODE -ne 0) { throw '7-Zip failed.' } }
     else { Compress-Archive -Path "$src\*" -DestinationPath $zip -CompressionLevel Optimal -ErrorAction Stop }
-    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-    $mb = [math]::Round((Get-Item $zip).Length / 1MB)
+    Say 'Locking it with your password (AES-256)...' Cyan
+    Lock-File $zip $enc $pw
+    # prove it unlocks before uploading
+    if (-not (Unlock-File $enc $chk $pw) -or (Get-FileHash $chk).Hash -ne (Get-FileHash $zip).Hash) { Remove-Item $zip, $enc, $chk -Force -ErrorAction SilentlyContinue; throw 'Lock self-check failed - nothing uploaded.' }
+    Remove-Item $zip, $chk -Force -ErrorAction SilentlyContinue
 
-    Say "Uploading $mb MB to $repo (private)..." Cyan
-    $notes = "Backup from $($m.Computer), $($when.ToString('d MMMM yyyy h:mm tt')).`nSHA256: $hash"
-    & $gh release create $tag $zip --repo $repo --title "Backup $($when.ToString('d MMM yyyy h:mm tt'))" --notes $notes | Out-Null
+    & $gh release view $Tag --repo $Repo *> $null
+    if ($LASTEXITCODE -ne 0) {
+        & $gh release create $Tag --repo $Repo --title 'Backup (password-locked)' --latest=false --notes 'Password-locked GHOST SETUP backup. On the new PC: open GHOST SETUP, press 2 and Enter, type the password.' | Out-Null
+        if ($LASTEXITCODE -ne 0) { Remove-Item $enc -Force -ErrorAction SilentlyContinue; throw 'Could not create the backup spot on GitHub.' }
+    }
+    $mb = [math]::Round((Get-Item $enc).Length / 1MB)
+    Say "Uploading $mb MB..." Cyan
+    & $gh release upload $Tag $enc --repo $Repo --clobber | Out-Null
     $ok = $LASTEXITCODE -eq 0
-    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    Remove-Item $enc -Force -ErrorAction SilentlyContinue
     if (-not $ok) { throw 'Upload failed (internet?). Your backup on this drive is fine - try again.' }
-
-    # keep the newest few, remove older ones
-    $old = @(& $gh release list --repo $repo --limit 100 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[].tagName') | Where-Object { $_ -like 'backup-*' } | Select-Object -Skip $Keep
-    foreach ($t in $old) { & $gh release delete $t --repo $repo --yes --cleanup-tag *> $null }
-    Say "DONE - backup is on GitHub: https://github.com/$repo/releases (only you can see it)" Green
+    # remove older locked backups (only after the new one is safely up)
+    $assets = @(& $gh release view $Tag --repo $Repo --json assets --jq '.assets[].name') | Where-Object { $_ -like 'ghost-backup-*.enc' -and $_ -ne $name }
+    foreach ($a in $assets) { & $gh release delete-asset $Tag $a --repo $Repo --yes *> $null }
+    Say "DONE - locked backup from $($when.ToString('d MMM yyyy h:mm tt')) is on GitHub." Green
+    Say 'On a new / friend''s PC: GHOST SETUP, press 2, Enter, type the password.' Green
 }
 
-# ------------------------------------------------------------------ download
+# ------------------------------------------------------------------ download (any PC, no sign-in)
 function Invoke-Download {
-    $gh = Get-Gh; $repo = Connect-Gh $gh
-    $tag = (& $gh release list --repo $repo --limit 1 --json tagName --jq '.[0].tagName' 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $tag) { throw "No backup found on GitHub ($repo). Upload one first (menu option 8 on your old PC)." }
-    $tag = $tag.Trim()
-    $body = (@(& $gh release view $tag --repo $repo --json body --jq .body) -join "`n")
-    Say "Newest backup on GitHub: $tag" White
-    Say (($body -split "`n")[0]) Gray
+    $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
+    try {
+        try { $rel = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/tags/$Tag" -Headers @{ 'User-Agent' = 'ghost-setup' } -TimeoutSec 30 }
+        catch { throw 'Could not reach GitHub, or no backup has been uploaded yet (menu 8 on your PC).' }
+        $asset = $rel.assets | Where-Object { $_.name -like 'ghost-backup-*.enc' } | Sort-Object name -Descending | Select-Object -First 1
+        if (-not $asset) { throw 'No backup has been uploaded yet (menu 8 on your PC).' }
+        $stamp = $asset.name -replace '^ghost-backup-|\.enc$', ''
+        try { Say ('Backup on GitHub: ' + [datetime]::ParseExact($stamp, 'yyyyMMdd-HHmm', $null).ToString('d MMMM yyyy, h:mm tt')) White } catch { Say "Backup on GitHub: $stamp" White }
 
-    $final = Join-Path $Root 'Backup'
-    if (Test-Path (Join-Path $final 'manifest.json')) {
-        Say 'This drive already has a backup. It will become the "older one" (and the current older one is removed).' Yellow
-        if ((Read-Host '  Type Y and press Enter to replace it with the GitHub one').Trim().ToUpper() -ne 'Y') { Say 'Nothing changed.' Gray; return }
-    }
+        $final = Join-Path $Root 'Backup'
+        if (Test-Path (Join-Path $final 'manifest.json')) {
+            Say 'This drive already has a backup. It will become the "older one" (the current older one is removed).' Yellow
+            if ((Read-Host '  Type Y and press Enter to replace it with the GitHub one').Trim().ToUpper() -ne 'Y') { Say 'Nothing changed.' Gray; return }
+        }
+        $tmp = Join-Path $env:TEMP 'ghost-backup-dl'
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $tmp -ErrorAction Stop | Out-Null
+        $enc = Join-Path $tmp $asset.name; $zip = Join-Path $tmp 'backup.zip'
+        Say "Downloading $([math]::Round($asset.size / 1MB)) MB..." Cyan
+        try { Invoke-WebRequest $asset.browser_download_url -OutFile $enc -UseBasicParsing -TimeoutSec 1800 }
+        catch { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue; throw 'Download failed (internet?). Nothing on this drive was changed.' }
 
-    $tmp = Join-Path $env:TEMP 'ghost-backup-dl'
-    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory $tmp -ErrorAction Stop | Out-Null
-    Say 'Downloading...' Cyan
-    & $gh release download $tag --repo $repo --pattern '*.zip' --dir $tmp
-    if ($LASTEXITCODE -ne 0) { throw 'Download failed (internet?). Nothing on this drive was changed.' }
-    $zip = Get-ChildItem $tmp -Filter *.zip | Select-Object -First 1
-    if ($body -match 'SHA256:\s*([0-9A-F]{64})') {
-        if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'The download is damaged (checksum mismatch). Nothing on this drive was changed - try again.' }
-        Say 'Download checked - intact.' Green
-    }
+        $tries = 0
+        while ($true) {
+            $pw = if ($Password) { $Password } else { Get-Plain (Read-Host '  Type the backup password and press Enter' -AsSecureString) }
+            Say 'Unlocking...' Cyan
+            if (Unlock-File $enc $zip $pw) { Say 'Unlocked + checked - intact.' Green; break }
+            Remove-Item $zip -Force -ErrorAction SilentlyContinue
+            $tries++
+            if ($Password -or $tries -ge 5) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue; throw 'Wrong password (or damaged download). Nothing on this drive was changed.' }
+            Say 'Wrong password - try again.' Red
+        }
 
-    $stage = Join-Path $Root 'Backup_download'
-    Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
-    Say 'Unpacking...' Cyan
-    Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage -Force -ErrorAction Stop
-    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    if (-not (Test-Path (Join-Path $stage 'manifest.json'))) { Remove-Item $stage -Recurse -Force; throw 'The zip has no manifest.json - not a GHOST backup.' }
-
-    $prev = Join-Path $Root 'Backup_previous'
-    if (Test-Path $final) {
-        if (Test-Path $prev) { Remove-Item $prev -Recurse -Force -ErrorAction Stop }
-        Rename-Item $final 'Backup_previous' -ErrorAction Stop
-    }
-    Rename-Item $stage 'Backup' -ErrorAction Stop
-    Say 'DONE - the GitHub backup is on this drive. Restore = option 2.' Green
+        $stage = Join-Path $Root 'Backup_download'
+        Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+        Say 'Unpacking...' Cyan
+        Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force -ErrorAction Stop
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path (Join-Path $stage 'manifest.json'))) { Remove-Item $stage -Recurse -Force; throw 'The download has no manifest.json - not a GHOST backup.' }
+        $prev = Join-Path $Root 'Backup_previous'
+        if (Test-Path $final) {
+            if (Test-Path $prev) { Remove-Item $prev -Recurse -Force -ErrorAction Stop }
+            Rename-Item $final 'Backup_previous' -ErrorAction Stop
+        }
+        Rename-Item $stage 'Backup' -ErrorAction Stop
+        Say 'DONE - the backup is on this drive.' Green
+    } finally { $ProgressPreference = $old }
 }
 
 try {
     if ($Upload) { Invoke-Upload } elseif ($Download) { Invoke-Download } else { Say 'Use -Upload or -Download.' Yellow }
 } catch {
     Say "FAILED: $($_.Exception.Message)" Red
-} finally {
-    if ($script:TempLogin) { Disconnect-Temp (Get-Gh) }
 }
 Done

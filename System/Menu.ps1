@@ -235,7 +235,14 @@ while ($true) {
     switch ($c) {
         '1' {
             & (Join-Path $Sys 'Ghost-Backup.ps1') -NoPause
-            if (Get-Command gh -ErrorAction SilentlyContinue) { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Upload -NoPause }   # your PC: also put it on GitHub
+            # saved on this drive; putting it online too is the user's choice (for the next fresh Ghost Spectre install)
+            if (Get-BackupInfo 'Backup') {
+                Write-Host ''
+                Write-Host '    Your backup is saved on this drive.' -ForegroundColor Green
+                Write-Host '    Also put it online (your own GitHub), so a fresh Windows install can get it back?' -ForegroundColor Cyan
+                $up = Read-Host '    Y = yes, N = no  (just press Enter for N)'
+                if ($up.Trim() -match '^(y|yes)$') { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Upload -NoPause }
+            }
             Wait-Menu
         }
         '2' {

@@ -1347,13 +1347,13 @@ else {
     Add-Result 'OK' 'Icons' 'Shortcuts have their original icons'
     # 2) you pick the look of each app (close the window = keep the originals) - always asked
     Write-Host ''
-    Write-Host '    PICK YOUR LOOK: choose your app icons in the window that just opened...' -ForegroundColor Cyan
+    Write-Host '    PICK YOUR LOOK: please wait, the app icons window is loading (this can take a little while)...' -ForegroundColor Cyan
     $aiRes = @(& $aiTool -Pick -Quiet)[-1]
     if (-not $aiRes -or $aiRes -eq 'skip') { Add-Result 'OK' 'Icons' 'App icons: originals kept' }
     else { Add-Result 'OK' 'Icons' "App icons: $aiRes (kept after app updates)" }
     # 3) you pick the taskbar Start button (close the window = normal Windows one)
     if ((Test-Path $sbTool) -and (Get-InstalledApp '^StartAllBack$')) {
-        Write-Host '    PICK YOUR LOOK: choose your Start button in the window that just opened...' -ForegroundColor Cyan
+        Write-Host '    PICK YOUR LOOK: please wait, the Start button window is loading...' -ForegroundColor Cyan
         $orbBefore = (Get-ItemProperty 'HKCU:\Software\StartIsBack' -ErrorAction SilentlyContinue).OrbBitmap
         $sbRes = @(& $sbTool -Pick -Quiet)[-1]
         if (-not $sbRes -or $sbRes -eq 'skip') { Add-Result 'OK' 'StartAllBack' 'Start button: normal Windows one' }

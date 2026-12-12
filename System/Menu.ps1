@@ -234,7 +234,15 @@ while ($true) {
             catch { Clear-Host; Get-Content $guide | Out-Host -Paging; Wait-Menu }   # no text editor installed: show it here
         }
         '6' { New-Item -ItemType Directory -Force (Join-Path $Sys 'Logs') | Out-Null; Start-Process explorer.exe (Join-Path $Sys 'Logs') }
-        '7' { & (Join-Path $Sys 'Tools\App-Icons.ps1') -Pick; Set-MenuIcon; & (Join-Path $Sys 'Tools\Start-Button.ps1') -Pick | Out-Null; Wait-Menu }
+        '7' {
+            Write-Host ''
+            Write-Host '  Please wait - the app icons window is loading (this can take a little while)...' -ForegroundColor Yellow
+            & (Join-Path $Sys 'Tools\App-Icons.ps1') -Pick; Set-MenuIcon
+            Write-Host ''
+            Write-Host '  Please wait - the Start button window is loading...' -ForegroundColor Yellow
+            & (Join-Path $Sys 'Tools\Start-Button.ps1') -Pick | Out-Null
+            Wait-Menu
+        }
         '8' { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Upload -NoPause; Wait-Menu }
         '9' { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Download -NoPause; Wait-Menu }
         'U' {

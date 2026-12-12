@@ -166,13 +166,18 @@ function Show-Header {
     Write-Host ''
 }
 
-# Is a newer version on GitHub? (checked once, in the background, so the menu never waits on it)
-$script:UpdJob = Start-Job -ArgumentList (Join-Path $Sys 'Update.ps1') { param($u) & $u -Check }
-function Get-UpdateState {
-    if ($script:UpdState) { return $script:UpdState }
-    if ($script:UpdJob -and $script:UpdJob.State -ne 'Running') { $script:UpdState = "$(@(Receive-Job $script:UpdJob)[-1])"; Remove-Job $script:UpdJob -Force; $script:UpdJob = $null }
-    $script:UpdState
+# Always the newest version: if GitHub has a newer GHOST SETUP, get it and reopen - by itself, no key press
+if (-not $env:GHOST_UPDATED) {
+    if ("$(@(& (Join-Path $Sys 'Update.ps1') -Check)[-1])" -eq 'available') {
+        Write-Host '  Getting the newest GHOST SETUP...' -ForegroundColor Cyan
+        if ("$(@(& (Join-Path $Sys 'Update.ps1'))[-1])" -eq 'updated') {
+            $env:GHOST_UPDATED = '1'   # the reopened menu doesn't check again
+            Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""; exit
+        }
+    }
 }
+$script:UpdState = 'current'
+function Get-UpdateState { $script:UpdState }
 
 function Wait-Menu { Write-Host ''; Read-Host '  Press Enter to go back to the menu' | Out-Null }
 

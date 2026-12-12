@@ -30,6 +30,7 @@ param(
     [string]$Vpn,          # Y / N: install Proton VPN without asking (default: what the backed-up PC had)
     [string]$Xbox,         # Y / N: install Xbox Accessories without asking (default: asked, Enter = Y)
     [string]$GameApps,     # numbers / names of extra game apps (Epic, EA...) or None - default: asked, Enter = none
+    [string]$Store,        # Y / N: install the Microsoft Store if it is missing (default: asked, Enter = N)
     [string]$OpenCode,     # Y / N: install OpenCode (free AI helper, free DeepSeek model) without asking (default: asked, Enter = N)
     [string]$SkipSteps,    # e.g. "3,5" - steps to skip without asking (used after the restart)
     [switch]$Resumed,      # set by the after-restart task (internal)
@@ -524,6 +525,22 @@ else {
 }
 if ($WantOpenCode) { Add-Result 'OK' 'Apps' 'OpenCode will be installed (free DeepSeek, max effort)' } else { Add-Result 'INFO' 'Apps' 'OpenCode not chosen - skipped' }
 
+# Microsoft Store - some Ghost Spectre editions leave it out; asked only if it is missing, Enter = No
+$haveStore = [bool](Get-AppxPackage -Name 'Microsoft.WindowsStore' -ErrorAction SilentlyContinue)
+if ($haveStore) { $WantStore = $false; Add-Result 'OK' 'Apps' 'Microsoft Store - already on this PC' }
+else {
+    if ($Store) { $WantStore = $Store -match '^(y|yes|1|true)$' }
+    elseif ($DryRun) { $WantStore = $true }
+    elseif ($Yes) { $WantStore = $false }
+    else {
+        Write-Host ''
+        Write-Host '    Install the Microsoft Store? (this Windows has none - only needed for Store apps)' -ForegroundColor Cyan
+        $a = Read-Host '    Y = yes, N = no  (just press Enter for N)'
+        $WantStore = $a.Trim() -match '^(y|yes)$'
+    }
+    if ($WantStore) { Add-Result 'OK' 'Apps' 'Microsoft Store will be installed' } else { Add-Result 'INFO' 'Apps' 'Microsoft Store not chosen - skipped' }
+}
+
 # One question instead of one per step: Enter = do everything by itself
 if (-not $script:YesAll -and -not $DryRun) {
     Write-Host ''
@@ -626,6 +643,19 @@ else {
         }
     }
 
+    # Microsoft Store (if picked): Windows' own Store installer first, then winget, then the to-do list
+    if ($WantStore -and -not (Get-AppxPackage -Name 'Microsoft.WindowsStore' -ErrorAction SilentlyContinue) -and (Test-Live 'Apps' 'install the Microsoft Store')) {
+        Write-Host '             installing the Microsoft Store (can take a few minutes)...' -ForegroundColor DarkGray
+        try { Start-Process wsreset.exe -ArgumentList '-i' -WindowStyle Hidden } catch {}
+        $t0 = Get-Date
+        while (-not (Get-AppxPackage -Name 'Microsoft.WindowsStore' -ErrorAction SilentlyContinue) -and ((Get-Date) - $t0).TotalSeconds -lt 300) { Start-Sleep -Seconds 10 }
+        if (-not (Get-AppxPackage -Name 'Microsoft.WindowsStore' -ErrorAction SilentlyContinue) -and $Winget -and $online) {
+            Write-Host '             trying another way for the Microsoft Store...' -ForegroundColor DarkGray
+            & $Winget install --id 9WZDNCRFJBMP --exact --source msstore --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+        }
+        if (Get-AppxPackage -Name 'Microsoft.WindowsStore' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Microsoft Store - installed + verified' }
+        else { Add-Result 'WARN' 'Apps' 'Microsoft Store - not installed yet (Windows may still be adding it in the background)'; Add-Manual 'Apps' 'Microsoft Store: restart the PC, then run GHOST SETUP > 2 again and press Y at the Microsoft Store question' }
+    }
     # Xbox app (for Call of Duty) - Microsoft Store package through winget
     if (Get-AppxPackage -Name 'Microsoft.GamingApp' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Xbox app - already installed' }
     elseif (Test-Live 'Apps' 'install the Xbox app') {
@@ -1649,6 +1679,7 @@ if (-not $DryRun -and -not $Resumed -and -not $NoRestart -and ($script:NeedsRebo
         $argLine += " -Vpn $(if ($WantVpn) { 'Y' } else { 'N' })"   # the after-restart part does not ask again
 $argLine += " -Xbox $(if ($WantXboxAcc) { 'Y' } else { 'N' })"
 $argLine += " -OpenCode $(if ($WantOpenCode) { 'Y' } else { 'N' })"
+$argLine += " -Store $(if ($WantStore) { 'Y' } else { 'N' })"
 $argLine += " -GameApps $(if ($ChosenGames.Count) { $ChosenGames -join ',' } else { 'None' })"
         try {
             $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine

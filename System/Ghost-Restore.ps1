@@ -28,6 +28,7 @@ param(
     [switch]$UsePrevious,
     [string]$Browser,
     [string]$Vpn,          # Y / N: install Proton VPN without asking (default: what the backed-up PC had)
+    [string]$Xbox,         # Y / N: install Xbox Accessories without asking (default: asked, Enter = Y)
     [string]$SkipSteps,    # e.g. "3,5" - steps to skip without asking (used after the restart)
     [switch]$Resumed,      # set by the after-restart task (internal)
     [switch]$NoRestart     # never restart the PC by itself
@@ -42,6 +43,7 @@ if (-not $isAdmin) {
     foreach ($sw in 'DryRun', 'ForceNvidia', 'SkipApps', 'Yes', 'NoPause', 'UsePrevious', 'Resumed', 'NoRestart') { if ((Get-Variable $sw -ValueOnly)) { $argLine += " -$sw" } }
     if ($Browser) { $argLine += " -Browser `"$Browser`"" }
     if ($Vpn) { $argLine += " -Vpn $Vpn" }
+if ($Xbox) { $argLine += " -Xbox $Xbox" }
     if ($SkipSteps) { $argLine += " -SkipSteps `"$SkipSteps`"" }
     Start-Process powershell.exe -Verb RunAs -ArgumentList $argLine
     exit
@@ -418,6 +420,17 @@ else {
 }
 if ($WantVpn) { Add-Result 'OK' 'VPN' 'Proton VPN will be installed' } else { Add-Result 'INFO' 'VPN' 'Proton VPN not chosen - skipped' }
 
+# Xbox Accessories (set up Xbox controllers / headsets) - always asked, Enter = Yes
+if ($Xbox) { $WantXboxAcc = $Xbox -match '^(y|yes|1|true)$' }
+elseif ($DryRun) { $WantXboxAcc = $true }
+else {
+    Write-Host ''
+    Write-Host '    Install the Xbox Accessories app? (for Xbox controllers and headsets)' -ForegroundColor Cyan
+    $a = Read-Host '    Y = yes, N = no  (just press Enter for Y)'
+    $WantXboxAcc = -not ($a.Trim() -match '^(n|no)$')
+}
+if ($WantXboxAcc) { Add-Result 'OK' 'Apps' 'Xbox Accessories will be installed' } else { Add-Result 'INFO' 'Apps' 'Xbox Accessories not chosen - skipped' }
+
 # ---------------------------------------------------------------- 02
 if (Enter-GhostStep 2 'Apps (winget -> offline installer -> manual link)') {
 $apps = @(
@@ -528,6 +541,18 @@ else {
         }
         if (Get-AppxPackage -Name 'Microsoft.GamingServices' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Gaming Services - installed + verified' }
         else { Add-Result 'FAIL' 'Apps' 'Gaming Services - could not install automatically'; Add-Manual 'Apps' 'Open the Xbox app > Settings > General > fix Gaming Services, or run the Xbox Fix shortcut' }
+    }
+    # Xbox Accessories (only if picked at the start)
+    if ($WantXboxAcc) {
+        if (Get-AppxPackage -Name 'Microsoft.XboxDevices' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Xbox Accessories - already installed' }
+        elseif (Test-Live 'Apps' 'install Xbox Accessories') {
+            if ($Winget -and $online) {
+                Write-Host '             installing Xbox Accessories...' -ForegroundColor DarkGray
+                & $Winget install --id 9NBLGGH30XJ3 --exact --source msstore --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+            }
+            if (Get-AppxPackage -Name 'Microsoft.XboxDevices' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Xbox Accessories - installed + verified' }
+            else { Add-Result 'FAIL' 'Apps' 'Xbox Accessories - could not install automatically'; Add-Manual 'Apps' 'Install "Xbox Accessories" from the Microsoft Store' }
+        }
     }
 
     # Vencord: newest installer from Vencord's GitHub, patched straight into Discord (no clicking)
@@ -1425,6 +1450,7 @@ if (-not $DryRun -and -not $Resumed -and -not $NoRestart -and ($script:NeedsRebo
         foreach ($sw in 'SkipApps', 'UsePrevious', 'ForceNvidia') { if ((Get-Variable $sw -ValueOnly)) { $argLine += " -$sw" } }
         $argLine += " -Browser `"$(if ($ChosenBrowsers.Count) { $ChosenBrowsers -join ',' } else { 'None' })`""
         $argLine += " -Vpn $(if ($WantVpn) { 'Y' } else { 'N' })"   # the after-restart part does not ask again
+$argLine += " -Xbox $(if ($WantXboxAcc) { 'Y' } else { 'N' })"
         try {
             $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
             $tr = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"

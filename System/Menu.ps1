@@ -159,7 +159,7 @@ function Show-Header {
         Write-Host "    Saved:     $($cur.When)" -ForegroundColor Green
         Write-Host "    From PC:   $($cur.Pc)  ($($cur.Gpu))" -ForegroundColor Gray
     } else {
-        Write-Host '    None saved yet - choose 1 first.' -ForegroundColor Yellow
+        Write-Host '    None on this drive - choose 9 to get it from GitHub, or 1 to save one.' -ForegroundColor Yellow
     }
     if ($old) { Write-Host "    Older one: $($old.When)" -ForegroundColor DarkGray }
     if ((Get-UpdateState) -eq 'available') { Write-Host '    A newer GHOST SETUP is on GitHub - press U to update.' -ForegroundColor Yellow }
@@ -195,6 +195,8 @@ while ($true) {
     Write-Host '    5   Open the manual guide' -ForegroundColor Cyan
     Write-Host '    6   Open the logs folder' -ForegroundColor Cyan
     Write-Host '    7   Change app icons (Discord, Steam, Epic...)' -ForegroundColor Cyan
+    Write-Host '    8   Upload my backup to GitHub (private, only you can see it)' -ForegroundColor Cyan
+    Write-Host '    9   Get my backup from GitHub (new Windows: do this, then 2)' -ForegroundColor Cyan
     Write-Host '    U   Update GHOST SETUP from GitHub' -ForegroundColor Cyan
     Write-Host ''
     Write-Host '    Q   Quit' -ForegroundColor DarkGray
@@ -202,9 +204,14 @@ while ($true) {
     $c = (Read-MenuChoice '  Type a number and press Enter: ').Trim().ToUpper()
 
     switch ($c) {
-        '1' { & (Join-Path $Sys 'Ghost-Backup.ps1') -NoPause; Wait-Menu }
+        '1' {
+            & (Join-Path $Sys 'Ghost-Backup.ps1') -NoPause
+            Write-Host ''
+            if ((Read-Host '  Also upload it to your private GitHub backup? Type Y and press Enter').Trim().ToUpper() -eq 'Y') { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Upload -NoPause }
+            Wait-Menu
+        }
         '2' {
-            if (-not (Get-BackupInfo 'Backup')) { Write-Host '  No backup saved yet - choose 1 first.' -ForegroundColor Yellow; Wait-Menu; break }
+            if (-not (Get-BackupInfo 'Backup')) { Write-Host '  No backup on this drive - choose 9 to get it from GitHub, or 1 to save one.' -ForegroundColor Yellow; Wait-Menu; break }
             Write-Host ''
             Write-Host '  This changes settings and installs apps on THIS PC.' -ForegroundColor Yellow
             if ((Read-Host '  Type Y and press Enter to start').Trim().ToUpper() -eq 'Y') { & (Join-Path $Sys 'Ghost-Restore.ps1') -NoPause }
@@ -225,6 +232,8 @@ while ($true) {
         }
         '6' { New-Item -ItemType Directory -Force (Join-Path $Sys 'Logs') | Out-Null; Start-Process explorer.exe (Join-Path $Sys 'Logs') }
         '7' { & (Join-Path $Sys 'Tools\App-Icons.ps1') -Pick; Set-MenuIcon; Wait-Menu }
+        '8' { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Upload -NoPause; Wait-Menu }
+        '9' { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Download -NoPause; Wait-Menu }
         'U' {
             $r = @(& (Join-Path $Sys 'Update.ps1'))[-1]
             if ($r -eq 'updated') {   # reopen the menu so the new version is the one running

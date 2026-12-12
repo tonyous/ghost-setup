@@ -1064,6 +1064,40 @@ if (Test-Path $tbBackup) {
         if (Test-Path "$env:PUBLIC\Desktop\Ghost Toolbox V2.lnk") { Add-Result 'OK' 'Ghost' 'Ghost Toolbox V2 desktop shortcut' }
     }
 }
+# The toolbox downloader's free tools are not kept in the backup (~450 MB): download them fresh from their official pages
+$tbDl = 'C:\Ghost Toolbox\Bin\Downloader'
+if (Test-Path 'C:\Ghost Toolbox\Bin') {
+    $need = @('ffmpeg.exe', 'ffprobe.exe', 'deno.exe', 'yt-dlp.exe') | Where-Object { -not (Test-Path (Join-Path $tbDl $_)) }
+    if (-not $need) { Add-Result 'OK' 'Ghost' 'Ghost Toolbox downloader tools (ffmpeg, deno, yt-dlp) already there' }
+    elseif (Test-Live 'Ghost' "download Ghost Toolbox downloader tools: $($need -join ', ')") {
+        New-Item -ItemType Directory -Force $tbDl | Out-Null
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $oldProg = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
+        $tmpDl = Join-Path $env:TEMP 'ghost-tb-tools'; New-Item -ItemType Directory -Force $tmpDl | Out-Null
+        try {
+            if ($need -contains 'yt-dlp.exe') {
+                Invoke-WebRequest 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' -OutFile (Join-Path $tbDl 'yt-dlp.exe') -UseBasicParsing -TimeoutSec 600
+            }
+            if ($need -contains 'deno.exe') {
+                $z = Join-Path $tmpDl 'deno.zip'
+                Invoke-WebRequest 'https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip' -OutFile $z -UseBasicParsing -TimeoutSec 600
+                Expand-Archive $z (Join-Path $tmpDl 'deno') -Force
+                Copy-Item (Join-Path $tmpDl 'deno\deno.exe') $tbDl -Force
+            }
+            if ($need -contains 'ffmpeg.exe' -or $need -contains 'ffprobe.exe') {
+                $z = Join-Path $tmpDl 'ffmpeg.zip'
+                Invoke-WebRequest 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip' -OutFile $z -UseBasicParsing -TimeoutSec 1200
+                Expand-Archive $z (Join-Path $tmpDl 'ffmpeg') -Force
+                Get-ChildItem (Join-Path $tmpDl 'ffmpeg') -Recurse -Include ffmpeg.exe, ffprobe.exe | Copy-Item -Destination $tbDl -Force
+            }
+        } catch { Add-Result 'WARN' 'Ghost' "Downloader tools download stopped: $($_.Exception.Message)" }
+        $ProgressPreference = $oldProg
+        Remove-Item $tmpDl -Recurse -Force -ErrorAction SilentlyContinue
+        $still = @($need | Where-Object { -not (Test-Path (Join-Path $tbDl $_)) })
+        if ($still.Count -eq 0) { Add-Result 'OK' 'Ghost' "Ghost Toolbox downloader tools downloaded ($($need -join ', '))" }
+        else { Add-Result 'WARN' 'Ghost' "Could not download: $($still -join ', ') - run the restore again when online (the toolbox video downloader needs them)" }
+    }
+}
 if (Test-Path 'C:\Ghost Toolbox') {
     [void](Copy-Verified (Join-Path $BackupDir 'Ghost\GHOST-TOOLBOX.X64.config') 'C:\Ghost Toolbox' 'Ghost' 'Ghost Toolbox config')
 } else { Add-Result 'SKIP' 'Ghost' 'Ghost Toolbox not found (comes with Ghost Spectre)' }

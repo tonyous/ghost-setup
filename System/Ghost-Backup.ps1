@@ -72,6 +72,7 @@ function Copy-Verified([string]$Source, [string]$Dest, [string]$Area, [string]$L
     $item = Get-Item -LiteralPath $Source -Force
     if ($item.PSIsContainer) {
         $files = @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force -ErrorAction SilentlyContinue)
+        if ($script:CopySkip) { $files = @($files | Where-Object { $_.FullName -notmatch $script:CopySkip }) }
         $base = $item.FullName.TrimEnd('\')
     } else {
         $files = @($item)
@@ -335,10 +336,13 @@ $tbExe = 'C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE'
 if (Test-Path $tbExe) {
     $manifest.GhostToolboxVersion = (Get-Item $tbExe).VersionInfo.FileVersion
     $tbOk = $true
+    # The downloader's free tools (ffmpeg, ffprobe, deno, yt-dlp = ~450 MB) are NOT saved: the restore downloads them fresh
+    $script:CopySkip = '\\Bin\\Downloader\\(ffmpeg|ffprobe|deno|yt-dlp)\.exe$'
     foreach ($item in Get-ChildItem 'C:\Ghost Toolbox' -Force | Where-Object { $_.Name -ne 'Downloads' }) {
         $dest = if ($item.PSIsContainer) { Join-Path $Stage "Ghost\Toolbox\$($item.Name)" } else { Join-Path $Stage 'Ghost\Toolbox' }
         if (-not (Copy-Verified $item.FullName $dest 'Ghost' "Ghost Toolbox V2: $($item.Name)")) { $tbOk = $false }
     }
+    $script:CopySkip = $null
     if ($tbOk) { Add-Result 'OK' 'Ghost' "Ghost Toolbox V2 ($($manifest.GhostToolboxVersion)) saved in full" }
 } else { Add-Result 'SKIP' 'Ghost' 'Ghost Toolbox not found' }
 # Ghost Toolbox's own settings: taskbar monitor (CPU/GPU/network + visualizer), widgets, tray options

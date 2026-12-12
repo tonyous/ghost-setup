@@ -49,6 +49,49 @@ function Connect-GitHub($gh, [string]$want) {   # one-time GitHub sign-in in the
     if (-not $who) { throw 'GitHub sign-in did not finish - try again.' }
     $who
 }
+# Loading bar:  [##########..........]  50%   580 / 1169 MB   11.2 MB/s   about 0:52 left
+function Show-Bar([double]$done, [double]$total, [datetime]$start, [string]$unit = 'MB') {
+    if ($total -le 0) { return }
+    $pct = [math]::Min([double]1, [double]$done / [double]$total); $w = 30; $n = [int]($pct * $w)
+    $secs = ((Get-Date) - $start).TotalSeconds
+    $eta = if ($pct -gt 0.01 -and $secs -gt 2) { $left = $secs / $pct - $secs; 'about {0}:{1:D2} left' -f [int][math]::Floor($left / 60), [int]($left % 60) } else { 'working out time left...' }
+    $speed = if ($secs -gt 1 -and $unit -eq 'MB') { '{0,5:N1} MB/s' -f ($done / $secs) } else { '' }
+    $amount = if ($unit -eq 'MB') { '{0,5:N0} / {1:N0} MB' -f $done, $total } else { '' }
+    $line = '  [' + ('#' * $n) + ('.' * ($w - $n)) + ']' + (' {0,3}%' -f [int]($pct * 100)) + "   $amount   $speed   $eta"
+    $cw = try { [Console]::WindowWidth - 1 } catch { 120 }
+    if ($line.Length -gt $cw) { $line = $line.Substring(0, $cw) }
+    Write-Host ("`r" + $line.PadRight($cw)) -NoNewline -ForegroundColor Cyan
+}
+
+# Upload a file to a GitHub release with a loading bar (falls back to gh, no bar, if this way fails)
+function Send-ReleaseFile($gh, [string]$target, [string]$file) {
+    $token = (@(& $gh auth token 2>$null) -join '').Trim()
+    $relId = (@(& $gh api "repos/$target/releases/tags/$Tag" --jq .id 2>$null) -join '').Trim()
+    if (-not $token -or -not $relId) { return $false }
+    $name = Split-Path $file -Leaf; $size = (Get-Item $file).Length
+    $req = [Net.HttpWebRequest]::Create("https://uploads.github.com/repos/$target/releases/$relId/assets?name=$([uri]::EscapeDataString($name))")
+    $req.Method = 'POST'; $req.ContentType = 'application/zip'; $req.ContentLength = $size
+    $req.AllowWriteStreamBuffering = $false; $req.SendChunked = $false
+    $req.Timeout = 3600000; $req.ReadWriteTimeout = 600000; $req.UserAgent = 'ghost-setup'
+    $req.Headers.Add('Authorization', "token $token"); $req.Accept = 'application/vnd.github+json'
+    $in = [IO.File]::OpenRead($file); $buf = New-Object byte[] (1MB); $sent = 0; $start = Get-Date; $last = [datetime]::MinValue
+    try {
+        $out = $req.GetRequestStream()
+        while (($r = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            $out.Write($buf, 0, $r); $sent += $r
+            if (((Get-Date) - $last).TotalMilliseconds -ge 250) { Show-Bar ($sent / 1MB) ($size / 1MB) $start; $last = Get-Date }
+        }
+        $out.Close(); Show-Bar ($size / 1MB) ($size / 1MB) $start; Write-Host ''
+        Say 'Checking it arrived...' DarkGray
+        $resp = $req.GetResponse(); $resp.Close()
+        return $true
+    } catch {
+        Write-Host ''; Say "This upload way failed ($($_.Exception.Message)) - trying GitHub's own tool..." Yellow
+        & $gh release delete-asset $Tag $name --repo $target --yes *> $null   # half-sent leftover
+        return $false
+    } finally { $in.Close() }
+}
+
 function Save-Owner([string]$who) { if ($who) { Set-Content $OwnerFile $who -Encoding ascii } }
 
 # ------------------------------------------------------------------ upload: to the signed-in person's own GitHub
@@ -76,17 +119,44 @@ function Invoke-Upload {
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
     Say 'Zipping the backup...' Cyan
     $7z = @((Get-Command 7z -ErrorAction SilentlyContinue).Source, "$env:ProgramFiles\7-Zip\7z.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-    if ($7z) { & $7z a -tzip -mx=5 $zip "$src\*" | Out-Null; if ($LASTEXITCODE -ne 0) { throw '7-Zip failed.' } }
-    else { Compress-Archive -Path "$src\*" -DestinationPath $zip -CompressionLevel Optimal -ErrorAction Stop }
+    if ($7z) {
+        # 7-Zip reports its % to a file; show it as a loading bar
+        $plog = Join-Path $env:TEMP 'ghost-zip-progress.txt'; Remove-Item $plog -Force -ErrorAction SilentlyContinue
+        $p = Start-Process $7z -ArgumentList 'a', '-tzip', '-mx=5', '-bsp1', '-bso0', "`"$zip`"", "`"$src\*`"" -NoNewWindow -PassThru -RedirectStandardOutput $plog
+        [void]$p.Handle   # keeps the exit code readable
+        $start = Get-Date
+        while (-not $p.HasExited) {
+            Start-Sleep -Milliseconds 400
+            $txt = try { [IO.File]::ReadAllText($plog) } catch { '' }
+            $m = [regex]::Matches($txt, '(\d+)%'); if ($m.Count) { Show-Bar ([int]$m[$m.Count - 1].Groups[1].Value) 100 $start '%' }
+        }
+        $p.WaitForExit(); Show-Bar 100 100 $start '%'; Write-Host ''
+        Remove-Item $plog -Force -ErrorAction SilentlyContinue
+        if ($p.ExitCode -ne 0 -or -not (Test-Path $zip)) { throw '7-Zip failed.' }
+    }
+    else {
+        $job = Start-Job { param($s, $z) Compress-Archive -Path "$s\*" -DestinationPath $z -CompressionLevel Optimal -ErrorAction Stop } -ArgumentList $src, $zip
+        $start = Get-Date; $srcMB = [math]::Max(1, (Get-ChildItem $src -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1MB)
+        while ($job.State -eq 'Running') {   # no % from Windows' zipper: estimate from the zip size (about 2:1)
+            Start-Sleep -Milliseconds 500
+            $now = if (Test-Path $zip) { (Get-Item $zip).Length / 1MB } else { 0 }
+            Show-Bar ([math]::Min($now * 2, $srcMB * 0.99)) $srcMB $start
+        }
+        Receive-Job $job -ErrorAction Stop | Out-Null; Remove-Job $job; Show-Bar $srcMB $srcMB $start; Write-Host ''
+    }
 
     & $gh release view $Tag --repo $target *> $null
     if ($LASTEXITCODE -ne 0) {
         & $gh release create $Tag --repo $target --title 'Backup' --latest=false --notes 'GHOST SETUP backup. On the new PC: open GHOST SETUP, press 2, Enter.' | Out-Null
         if ($LASTEXITCODE -ne 0) { Remove-Item $zip -Force -ErrorAction SilentlyContinue; throw 'Could not create the backup spot on GitHub.' }
     }
-    Say "Uploading $([math]::Round((Get-Item $zip).Length / 1MB)) MB..." Cyan
-    & $gh release upload $Tag $zip --repo $target --clobber | Out-Null
-    $ok = $LASTEXITCODE -eq 0
+    Say "Uploading $([math]::Round((Get-Item $zip).Length / 1MB)) MB to GitHub..." Cyan
+    $ok = Send-ReleaseFile $gh $target $zip
+    if (-not $ok) {
+        Say 'Uploading (no bar this way - it is working, please wait)...' DarkGray
+        & $gh release upload $Tag $zip --repo $target --clobber | Out-Null
+        $ok = $LASTEXITCODE -eq 0
+    }
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
     if (-not $ok) { throw 'Upload failed (internet?). Try again.' }
     # keep only the newest backup (removed only after the new one is safely up)

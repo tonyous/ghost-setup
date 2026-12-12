@@ -72,6 +72,30 @@ The PROBLEMS + FIXES section near the end tells you what to do when something go
   With GHOST SETUP on the PC: KEEP its active power plan (do not switch plans - change the settings inside it in
   Phase 5), and keep its NVIDIA settings (normal driver upgrade, never a clean install).
 
+=== PHASE 0B - WHICH WINDOWS IS THIS? (Ghost Spectre edition) - decides what you may touch ===
+Find out exactly what this Windows is BEFORE planning anything, and show it to me:
+- Windows: ProductName, EditionID, DisplayVersion, CurrentBuild.UBR (HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion).
+  Note: custom builds often say "Windows 10" in ProductName even on Windows 11 (build 22000+ = Windows 11) - that is normal.
+- Ghost Spectre signs: C:\Ghost Toolbox (GHOST-TOOLBOX.X64.EXE and its version), OEMInformation / RegisteredOrganization
+  mentioning Ghost, Ghost wallpapers, the GHOST SETUP folder. If any are there, it is Ghost Spectre.
+- Which Ghost Spectre edition - read what is actually there:
+    Defender: WinDefend service + C:\Program Files\Windows Defender\MsMpEng.exe present?  -> "+ Defender" edition
+    Microsoft Store (Get-AppxPackage Microsoft.WindowsStore), Windows Update service (wuauserv) and its startup type,
+    Windows Search, Xbox / Gaming Services, Edge, WebView2, OneDrive, Windows Security app, SmartScreen, BitLocker,
+    Hyper-V / WSL, Windows Hello, Print Spooler, the Photos / Media / Calculator apps.
+  Then name the edition as best you can: Superlite, Superlite SE, Superlite + Defender, SE + Defender, Compact, Standard
+  (or "custom / not Ghost Spectre"), and ASK me to confirm or correct it - I know which ISO I installed.
+- Make a list "REMOVED / OFF ON PURPOSE" (everything missing or disabled above) and "PRESENT" and save both in
+  "C:\PC Tune-Up Backup\windows-edition.txt". These rules then apply for the whole tune-up:
+    * Everything in REMOVED / OFF stays exactly like that. Never install, enable or repair it.
+    * "+ Defender" editions: Defender stays exactly as it is - do NOT turn it off, add exclusions, or change its settings.
+    * Windows Update service: leave its startup type as found (if it is Disabled, use maker downloads only).
+    * Store missing: never use winget's msstore source; use direct official downloads.
+    * Search / Xbox / OneDrive / Spooler: leave on or off as found.
+- Show me this as a short clean card, for example:
+    Windows 11 25H2 (build 26300.10075) - Ghost Spectre Superlite SE (+ Defender: no)
+    Kept as it is: Defender removed, Store present, Windows Update manual, Edge present, WebView2 present ...
+
 === PHASE 1 - RESTORE POINT + BACKUPS (verify them) ===
 - If System Protection is off on C:, turn it on for C: only (Enable-ComputerRestore -Drive "C:\") and set its
   space (vssadmin resize shadowstorage /for=C: /on=C: /maxsize=8%).
@@ -197,6 +221,8 @@ me the output. If I type "undo the PC tune-up" at any time, do exactly what this
   setting are what I approved; Edge gone; WebView2 there; internet works; Defender and everything else that was
   missing is STILL missing (nothing came back); Ghost Toolbox / custom tools / scheduled tasks still there and unchanged.
 - Put SystemRestorePointCreationFrequency back.
+- Check again that the Windows edition list (windows-edition.txt) is the same as at the start: nothing in REMOVED / OFF
+  came back, nothing in PRESENT went missing.
 - Save "Desktop\PC Tune-Up AFTER.txt" and show me ONE clear table:
   item | before | after | OK / failed / skipped (and why).
 - Tell me: restart needed or not; how to undo everything (the "UNDO PC Tune-Up" desktop shortcut, the restore point name and date, and
@@ -225,6 +251,36 @@ me the output. If I type "undo the PC tune-up" at any time, do exactly what this
   empty and nothing you made is left in Temp / C:\ / the Desktop except the files above. Show me how much space
   was freed.
 - Mark everything done in "Desktop\PC Tune-Up progress.txt".
+
+=== FINAL RESULTS SCREEN (show it exactly in this style, in a code block, at the very end) ===
+Keep it short and clean. Fill in the real values; one line per item; OK = done, - = skipped, ! = needs me.
+
+      ▄▄██████▄▄
+    ▄████████████▄       GHOST // PC TUNE-UP
+    ███  ████  ███       <Windows version + build> - <Ghost Spectre edition>
+    ██████████████       <CPU> | <GPU> | <RAM>
+    ██████████████
+    █▀ ▀██▀▀██▀ ▀█
+
+    RESTORE POINT   OK  "Before PC Tune-Up <date>" (verified)
+    DRIVERS         OK  <n> updated, <n> already newest, <n> skipped
+      GPU           <old version>  ->  <new version>
+      Chipset       <old>  ->  <new>
+      Network       <old>  ->  <new>
+      Audio         <old>  ->  <new>
+      (one line per updated device)
+    POWER           OK  <plan name>, USB/PCIe/network power saving off
+    EDGE            OK  removed - WebView2 <version> kept
+    GHOST SETUP     OK  all settings still in place (<n>/<n>)
+    KEPT AS IS      OK  <edition items: Defender, Store, Windows Update...> untouched
+    CLEAN-UP        OK  <size> freed, nothing left behind
+    UNDO            "UNDO PC Tune-Up" on the desktop
+
+    Everything is optimised - you're good to go.
+    (Restart once to finish: yes/no)
+
+If anything failed or needs me, replace the last line with what to do, e.g.
+    ! 1 thing needs you: <what>  -  everything else is optimised.
 
 === PROBLEMS + FIXES (read before you start) ===
 SHELL / COMMANDS

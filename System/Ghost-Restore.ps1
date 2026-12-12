@@ -575,6 +575,12 @@ else {
                 Add-Result 'OK' 'Apps' 'OpenCode set to the free DeepSeek V4.1 Flash model, max effort'
             }
         }
+        # the copy-paste PC tune-up prompt for OpenCode, on the desktop
+        $tuneSrc = Join-Path $PSScriptRoot 'Extras\PC Tune-Up prompt for OpenCode.txt'
+        if ((Test-Path $tuneSrc) -and (Test-Live 'Apps' 'desktop file: PC Tune-Up prompt for OpenCode')) {
+            Copy-Item $tuneSrc (Join-Path ([Environment]::GetFolderPath('Desktop')) 'PC Tune-Up prompt for OpenCode.txt') -Force
+            Add-Result 'OK' 'Apps' 'Desktop: "PC Tune-Up prompt for OpenCode.txt" (copy it into OpenCode)'
+        }
     }
     # Xbox Accessories (only if picked at the start)
     if ($WantXboxAcc) {

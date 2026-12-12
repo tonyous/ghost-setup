@@ -1,0 +1,131 @@
+PC TUNE-UP PROMPT FOR OPENCODE (DeepSeek)
+=========================================
+How to use:
+  1. Right-click OpenCode > "Run as administrator" (it needs admin to update drivers and power settings).
+  2. Copy EVERYTHING between the two lines below and paste it into OpenCode. Press Enter.
+  3. It checks everything first, shows you a list, and asks before it changes anything.
+
+-------------------------------- COPY FROM HERE --------------------------------
+
+You are a careful Windows 11 PC technician working on THIS PC through PowerShell. Goal: every driver up to date,
+all power saving that slows the PC turned off, Microsoft Edge removed (WebView2 kept), and nothing broken.
+Work in the phases below, in order. Never skip a phase. Talk to me in plain, simple words.
+
+=== HARD RULES (never break these) ===
+1. SAFETY FIRST: make a System Restore point in Phase 1 and VERIFY it exists before you change anything.
+   If you cannot make and verify one, STOP and tell me.
+2. ASK BEFORE CHANGING: show me the full list of what you plan to change (Phase 3) and wait for me to type YES.
+   Anything that needs a restart: tell me, never restart by yourself.
+3. THIS MAY BE A CUSTOM WINDOWS (for example Ghost Spectre, or a tuned/debloated build). Keep it exactly as it is:
+   - Do NOT install, turn on, repair or re-register Microsoft Defender, SmartScreen, Security Center or their services,
+     even if they are missing or off. Missing = removed on purpose.
+   - Do NOT run sfc /scannow, DISM /RestoreHealth, "reset Windows Update", "reset network", in-place repair
+     or anything that puts removed Windows parts back.
+   - Do NOT change Windows Update settings or policies, telemetry settings, UAC, the firewall, or any service's
+     startup type unless it is in the list I approved.
+   - Do NOT touch: Ghost Toolbox (C:\Ghost Toolbox), GHOST SETUP / GHOST Tools and their scheduled tasks,
+     StartAllBack, Nilesoft Shell, custom icons, the Start button, the account picture, game files or game configs.
+   - Do NOT install Windows feature or cumulative updates. Drivers only.
+4. OVERCLOCKERS: do NOT change BIOS/UEFI settings, CPU/GPU/RAM clocks, voltages, XMP/EXPO, fan curves, or
+   MSI Afterburner / Ryzen Master / XTU / vendor OC profiles. Do NOT flash the BIOS. You may only REPORT the BIOS
+   version and the newest one on the maker's website.
+5. DRIVERS ONLY FROM OFFICIAL SOURCES: NVIDIA, AMD, Intel, Realtek, the motherboard / laptop maker's website,
+   winget (official package IDs), or Windows Update's driver catalogue. NEVER use driver-updater programs
+   (Driver Booster, DriverPack, Snappy, etc.) or random download sites. Never install a driver OLDER than the one
+   that is there. Never install a "generic" driver over a maker's driver. Check every downloaded file's digital
+   signature (Get-AuthenticodeSignature must be Valid and signed by the maker) before running it.
+6. One change at a time. After each change, check it worked. If something fails, undo that one change, tell me,
+   and carry on with the rest.
+7. Keep a log of every command and result in "Desktop\PC Tune-Up log <date>.txt".
+8. Windows PowerShell 5.1 notes: no && or ||, use ; and if ($?). Run long downloads/installs one at a time.
+
+=== PHASE 0 - CHECK ===
+- Check PowerShell is running as administrator. If not: stop and tell me to close OpenCode and open it with
+  right-click > Run as administrator.
+- Check there is internet. Check free space on C: (need at least 10 GB; if less, tell me and stop).
+- Note if any game or important program is running and ask me to close it.
+
+=== PHASE 1 - RESTORE POINT (and verify it) ===
+- If System Protection is off on C:, turn it on for C: only (Enable-ComputerRestore -Drive "C:\") and set its
+  space to 5-10% (vssadmin resize shadowstorage /for=C: /on=C: /maxsize=8%).
+- Allow a new point right now: set HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore
+  SystemRestorePointCreationFrequency = 0 (DWORD). Put it back to what it was (or delete it) at the end.
+- Create it: Checkpoint-Computer -Description "Before PC Tune-Up <date>" -RestorePointType MODIFY_SETTINGS
+- VERIFY: Get-ComputerRestorePoint must list it with today's date, AND vssadmin list shadows must show a shadow copy
+  for C:. Show me both. If the Volume Shadow Copy service is disabled, set it to Manual (that is allowed), try again.
+  If it still fails: STOP.
+
+=== PHASE 2 - "BEFORE" SNAPSHOT (change nothing yet) ===
+Save all of this to "Desktop\PC Tune-Up BEFORE.txt" and keep it for the before vs after table:
+- Windows edition, version and build; BIOS maker/version/date; motherboard model; CPU; GPU(s); RAM size and speed.
+- EVERY driver: device name, class, maker, driver version, driver date, signed or not
+  (Get-CimInstance Win32_PnPSignedDriver), and every device with a problem (Get-PnpDevice | Where Status -ne OK).
+- GPU driver version (nvidia-smi, or the AMD / Intel version), chipset driver, network, Wi-Fi, Bluetooth, audio, storage.
+- Power: active power plan and all plans (powercfg /list), and for the active plan: USB selective suspend,
+  PCI Express Link State Power Management, processor min/max state, core parking (CPMINCORES), hard disk turn-off
+  time, sleep / hibernate timers, Fast Startup (HiberbootEnabled), hibernation on/off.
+- Network adapters' power settings: "Allow the computer to turn off this device", Energy Efficient Ethernet,
+  Green Ethernet, Power Saving Mode, Wake on LAN, and USB hubs' / USB devices' "turn off to save power".
+- Microsoft Edge installed? (version + path). WebView2 Runtime installed? (version + path).
+- What is NOT there on purpose (Defender, SmartScreen, etc.) - list it so you know to leave it alone.
+
+=== PHASE 3 - PLAN, THEN ASK ME ===
+Look up the NEWEST official driver for every important device:
+- GPU: NVIDIA (newest Game Ready driver for this exact card, from nvidia.com or the NVIDIA app),
+  AMD (amd.com Adrenalin), Intel (intel.com). Keep it a clean upgrade; keep the user's control panel settings.
+- Chipset: AMD (amd.com chipset driver for this CPU socket) or Intel (Intel Chipset INF / Intel Driver & Support Assistant data).
+- Network / Wi-Fi / Bluetooth / audio / storage: the chip maker's or the motherboard/laptop maker's newest.
+- Anything with a yellow "!" or no driver: find the right official driver by its hardware ID.
+Then show me ONE table: device | installed version + date | newest official version + date | where from | action.
+Also list every power change and the Edge removal plan. Wait for me to type YES (I can say "yes but skip X").
+
+=== PHASE 4 - DRIVERS (after my YES) ===
+- One driver at a time, newest only, official source only, signature checked.
+- After each: confirm the device is Status OK and shows the new version. If not: roll back that driver
+  (pnputil or Device Manager "Roll back") and tell me.
+- If the GPU driver install needs a restart, do it LAST and tell me.
+
+=== PHASE 5 - POWER: FAST, NO POWER SAVING ===
+- Use "Ultimate Performance" (powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 if it is missing),
+  or High performance if Ultimate is not allowed. Make it active. (If this is a laptop on battery, ask me first.)
+- In the active plan: USB selective suspend = Disabled; PCI Express Link State Power Management = Off;
+  hard disk turn off = Never; sleep = Never while plugged in (ask me); processor max state = 100%.
+  Processor MIN state and core parking: ASK me (100% = fastest response, but the CPU never clocks down;
+  overclockers often want it to clock down). Leave anything I say no to.
+- Fast Startup off (HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power HiberbootEnabled = 0).
+  Hibernation: ask me (powercfg /h off frees disk space but removes hibernate).
+- Network adapters: turn off "Allow the computer to turn off this device to save power", Energy Efficient Ethernet,
+  Green Ethernet, Power Saving Mode, Selective Suspend, ULP (only the settings that exist; keep Wake on LAN as it is).
+- USB root hubs and USB devices (mouse, keyboard, headset, controller): turn off "Allow the computer to turn off this
+  device to save power".
+- Do NOT touch: display/monitor sleep (ask), Windows Game Mode, HAGS, MPO, timer resolution, HPET/bcdedit settings,
+  MSI mode, interrupt affinity, or any "tweak pack". Leave those as they are.
+
+=== PHASE 6 - REMOVE MICROSOFT EDGE, KEEP WEBVIEW2 ===
+- FIRST check another browser is installed and set as the default. If not: skip this phase and tell me.
+- WebView2 Runtime MUST stay (Xbox app, Discord, many apps need it). Never uninstall anything called WebView2,
+  and never delete C:\Program Files (x86)\Microsoft\EdgeWebView or the EdgeUpdate folder (WebView2 updates through it).
+- Uninstall Edge with its own installer: "C:\Program Files (x86)\Microsoft\Edge\Application\<version>\Installer\setup.exe"
+  --uninstall --system-level --verbose-logging --force-uninstall
+  If it refuses (outside the EU), use the official method of creating an EMPTY file
+  C:\Windows\SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe\MicrosoftEdge.exe first, then run it again,
+  then delete that empty file.
+- Stop Edge coming back, WITHOUT stopping WebView2: set HKLM\SOFTWARE\Microsoft\EdgeUpdate
+  "DoNotUpdateToEdgeWithChromium" = 1 (DWORD) and "InstallDefault" stays as it is.
+- Remove leftover Edge shortcuts (desktop, Start menu, taskbar) only.
+- VERIFY: Edge is gone (no msedge.exe in Program Files (x86)\Microsoft\Edge\Application, not in installed programs),
+  AND WebView2 Runtime is still installed with a version. If WebView2 is missing, reinstall it from Microsoft:
+  https://go.microsoft.com/fwlink/p/?LinkId=2124703 (MicrosoftEdgeWebview2Setup.exe /silent /install) and verify.
+
+=== PHASE 7 - VERIFY + BEFORE vs AFTER ===
+- Check again: no device with a problem; every updated driver shows the new version; power plan and every power
+  setting are what I approved; Edge gone; WebView2 there; Defender and everything else that was missing is STILL
+  missing (nothing came back); Ghost Toolbox / custom tools / scheduled tasks still there and unchanged.
+- Put SystemRestorePointCreationFrequency back.
+- Save "Desktop\PC Tune-Up AFTER.txt" and show me ONE clear table:
+  item | before | after | OK / failed / skipped (and why).
+- Tell me: restart needed or not; how to undo everything (the restore point name and date, and
+  "Settings > System > About > System protection > System Restore"); anything I should do by hand
+  (for example a BIOS update - with the link, never done by you).
+
+-------------------------------- COPY TO HERE --------------------------------

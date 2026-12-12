@@ -16,9 +16,20 @@ $pf86 = ${env:ProgramFiles(x86)}; $pf = $env:ProgramFiles; $la = $env:LOCALAPPDA
 # Id, Name, Icon (source candidates; a scriptblock is run to find it), Match (shortcut target patterns),
 # Mode (how the logo is lifted out of the icon: light / alpha / shape), Kind (app / folders / thispc / recyclebin)
 $Xbox = { $p = Get-AppxPackage Microsoft.GamingApp -ErrorAction SilentlyContinue; if ($p) { Join-Path $p.InstallLocation 'Assets\Xbox_AppList.targetsize-256_altform-unplated.png' } }
-# Games: found from Steam (any library), Battle.net, the Xbox app or Windows' list of installed programs;
-# their icon is a clean round logo shipped with GHOST SETUP (AppIconExtras\logos) so every look matches
-function Find-Game([string[]]$Folders, [string]$Logo) {
+# Games: found from Steam (any library), Battle.net, the Xbox app or Windows' list of installed programs.
+# Their looks are made from the game's OWN icon (the one its shortcut shows), like every other app.
+function Find-Game([string[]]$Folders, [string]$Id, [string[]]$Urls, [string[]]$Exes) {
+    $ok = { param($p) if ($p) { $p = ($p -split ',(?=-?\d+$)')[0].Trim('"') }; if ($p -and $p -notlike '*GhostIcons*' -and (Test-Path -LiteralPath $p)) { $p } }
+    # 1. the icon a shortcut had before GHOST changed it (saved the first time)
+    $mf = Join-Path $Root "$Id\originals.json"
+    if (Test-Path $mf) { foreach ($v in (Get-Content $mf -Raw | ConvertFrom-Json).PSObject.Properties.Value) { $p = & $ok $v; if ($p) { return $p } } }
+    # 2. a Steam / Battle.net desktop shortcut's own icon
+    foreach ($u in Get-ChildItem ([Environment]::GetFolderPath('Desktop')), ([Environment]::GetFolderPath('CommonDesktopDirectory')) -Filter *.url -ErrorAction SilentlyContinue) {
+        $txt = Get-Content -LiteralPath $u.FullName -ErrorAction SilentlyContinue; $url = $txt | Where-Object { $_ -like 'URL=*' } | Select-Object -First 1
+        if (-not $url -or -not ($Urls | Where-Object { $url.Substring(4) -like $_ })) { continue }
+        $ic = $txt | Where-Object { $_ -like 'IconFile=*' } | Select-Object -First 1; if ($ic) { $p = & $ok $ic.Substring(9); if ($p) { return $p } }
+    }
+    # 3. the game folder: the Xbox app's game icon, or the icon inside the game's program
     $roots = New-Object System.Collections.Generic.List[string]
     foreach ($s in "$pf86\Steam", "$pf\Steam") {
         $vdf = Join-Path $s 'steamapps\libraryfolders.vdf'
@@ -27,14 +38,15 @@ function Find-Game([string[]]$Folders, [string]$Logo) {
     }
     foreach ($d in Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue) { $roots.Add((Join-Path $d.Root 'XboxGames')); $roots.Add((Join-Path $d.Root 'SteamLibrary\steamapps\common')) }
     $roots.Add($pf86); $roots.Add($pf)
-    $found = $false
-    foreach ($r in $roots) { foreach ($n in $Folders) { if (Test-Path (Join-Path $r $n)) { $found = $true; break } }; if ($found) { break } }
-    if (-not $found) {
-        $found = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-            Where-Object { $n = $_.DisplayName; $Folders | Where-Object { $n -like "$_*" } })
+    foreach ($r in $roots) { foreach ($n in $Folders) {
+        $dir = Join-Path $r $n; if (-not (Test-Path $dir)) { continue }
+        foreach ($p in 'Content\Square44x44Logo.ico', 'Square44x44Logo.ico') { if (Test-Path (Join-Path $dir $p)) { return (Join-Path $dir $p) } }
+        foreach ($e in $Exes) { $x = Get-ChildItem $dir -Recurse -Depth 2 -Filter $e -ErrorAction SilentlyContinue | Select-Object -First 1; if ($x) { return $x.FullName } }
+    } }
+    # 4. Windows' installed-programs list
+    foreach ($u in Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue) {
+        $n = $u.DisplayName; if ($Folders | Where-Object { $n -like "$_*" }) { $p = & $ok $u.DisplayIcon; if ($p) { return $p } }
     }
-    if (-not $found) { return }
-    foreach ($p in (Join-Path $Root "extras\logos\$Logo"), (Join-Path $Root "extras\AppIconExtras\logos\$Logo"), (Join-Path $PSScriptRoot "AppIconExtras\logos\$Logo")) { if (Test-Path $p) { return $p } }
 }
 $Apps = @(
     @{ Id = 'discord';     Name = 'Discord';         Icon = @("$la\Discord\app.ico");                                                                   Match = @("$la\Discord\*") }
@@ -55,9 +67,9 @@ $Apps = @(
     @{ Id = 'ghosttoolbox'; Name = 'Ghost Toolbox';  Icon = @('C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE');                                Match = @('*\Ghost Toolbox\GHOST-TOOLBOX*.EXE') }
     @{ Id = 'opencode';    Name = 'OpenCode';        Icon = @("$la\Programs\ai.opencode.desktop\OpenCode.exe", "$la\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\Programs\ai.opencode.desktop\OpenCode.exe"); Match = @('*\ai.opencode.desktop\OpenCode.exe') }
     # Url = Steam / Battle.net web shortcuts (.url) on the desktop; LinkName = shortcuts with no program path (Xbox games)
-    @{ Id = 'arcraiders';  Name = 'ARC Raiders';     Icon = @({ Find-Game @('Arc Raiders', 'ARC Raiders') 'arcraiders.png' }); Remember = $true
+    @{ Id = 'arcraiders';  Name = 'ARC Raiders';     Icon = @({ Find-Game @('Arc Raiders', 'ARC Raiders') 'arcraiders' @('steam://rungameid/1808500*') @('PioneerGame.exe') }); Remember = $true
        Match = @('*\Arc Raiders\PioneerGame*.exe'); Url = @('steam://rungameid/1808500*'); LinkName = @('ARC Raiders.lnk') }
-    @{ Id = 'callofduty';  Name = 'Call of Duty';    Icon = @({ Find-Game @('Call of Duty') 'callofduty.png' }); Remember = $true
+    @{ Id = 'callofduty';  Name = 'Call of Duty';    Icon = @({ Find-Game @('Call of Duty') 'callofduty' @('steam://rungameid/1938090*', 'steam://rungameid/2933620*') @('cod.exe', 'bootstrapper.exe') }); Remember = $true
        Match = @('*\Call of Duty\*cod*.exe', '*\Call of Duty\*bootstrapper*.exe', '*Battle.net*.exe*auks*'); Url = @('steam://rungameid/1938090*', 'steam://rungameid/2933620*', 'battlenet://*auks*')
        LinkName = @('Call of Duty.lnk', 'Call of Duty®.lnk', 'Call of Duty HQ.lnk') }
     @{ Id = 'spotify';     Name = 'Spotify';         Icon = @("$env:APPDATA\Spotify\Spotify.exe");                                                      Match = @('*\Spotify\Spotify.exe') }

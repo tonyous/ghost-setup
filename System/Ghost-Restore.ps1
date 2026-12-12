@@ -474,6 +474,7 @@ $apps = @(
     @{ Id = 'Microsoft.EdgeWebView2Runtime';      Name = 'WebView2 runtime (Xbox app sign-in)'; Match = '^Microsoft Edge WebView2 Runtime';                  Url = 'https://developer.microsoft.com/microsoft-edge/webview2/'; Direct = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'; DirectFile = 'MicrosoftEdgeWebview2Setup.exe'; DirectArgs = '/silent /install' },
     @{ Id = 'Valve.Steam';                        Name = 'Steam';                    Match = '^Steam$';                                               Url = 'https://store.steampowered.com/about/' },
     @{ Id = 'EpicGames.EpicGamesLauncher';        Name = 'Epic Games Launcher';      Match = '^Epic Games Launcher$';                                 Url = 'https://store.epicgames.com/download' },
+    @{ Id = 'ElectronicArts.EADesktop';           Name = 'EA app';                   Match = '^EA app$';                                              Url = 'https://www.ea.com/ea-app' },
     @{ Id = 'Blizzard.BattleNet';                 Name = 'Battle.net';               Match = '^Battle\.net$';                                         Url = 'https://download.battle.net/'; Direct = 'https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live'; DirectFile = 'Battle.net-Setup.exe'; DirectArgs = '--lang=enUS --installpath="C:\Program Files (x86)\Battle.net"' },
     @{ Id = 'Discord.Discord';                    Name = 'Discord';                  Match = '^Discord$';                                             Url = 'https://discord.com/download'; Direct = 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64'; DirectFile = 'DiscordSetup.exe'; DirectArgs = '-s' },
     @{ Id = 'ShareX.ShareX';                      Name = 'ShareX';                   Match = '^ShareX';                                               Url = 'https://getsharex.com/' },
@@ -1503,7 +1504,7 @@ $cpuMaker = if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue |
 if ($board -and $board.Product) {
     Add-Manual 'Drivers' "Motherboard drivers: go to the $($board.Manufacturer) website > Support > $($board.Product) and install the $cpuMaker, audio, LAN and WiFi drivers"
 } else { Add-Manual 'Drivers' "Install your motherboard's $cpuMaker, audio, LAN and WiFi drivers from its maker's website" }
-Add-Manual 'Sign in' 'Sign in to Discord, Steam, Epic Games, Battle.net and the Xbox app (games are not installed by GHOST SETUP)'
+Add-Manual 'Sign in' 'Sign in to Discord, Steam, Epic Games, EA app, Battle.net and the Xbox app (games are not installed by GHOST SETUP)'
 foreach ($k in $ChosenBrowsers) { Add-Manual $BrowserList[$k].Name "$($BrowserList[$k].Sync) (not backed up on purpose)" }
 # (the default browser is never changed - that stays the person's own choice)
 

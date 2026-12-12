@@ -1285,7 +1285,8 @@ if (Test-Path 'C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE') {
         New-Item -ItemType Directory -Force 'C:\GHOST Tools' | Out-Null
         Stop-ScheduledTask 'GHOST Toolbox Tray' -ErrorAction SilentlyContinue; Get-Process GhostToolboxTray -ErrorAction SilentlyContinue | Stop-Process -Force
         $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-        & $csc /nologo /target:winexe /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:$ttExe (Join-Path $PSScriptRoot 'Tools\GhostToolboxTray.cs') | Out-Null
+        $wpf = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF"; Remove-Item $ttExe -Force -ErrorAction SilentlyContinue
+        & $csc /nologo /target:winexe /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$wpf\UIAutomationClient.dll" "/r:$wpf\UIAutomationTypes.dll" "/r:$wpf\WindowsBase.dll" /out:$ttExe (Join-Path $PSScriptRoot 'Tools\GhostToolboxTray.cs') | Out-Null
         if (Test-Path $ttExe) {
             # as admin, like Ghost Toolbox itself (a normal program can't hide an admin window)
             $act = New-ScheduledTaskAction -Execute $ttExe -WorkingDirectory 'C:\GHOST Tools'
@@ -1294,7 +1295,7 @@ if (Test-Path 'C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE') {
             $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
             Register-ScheduledTask -TaskName 'GHOST Toolbox Tray' -Action $act -Trigger $trg -Principal $pr -Settings $set -Description 'Minimizing Ghost Toolbox sends it to the tray' -Force | Out-Null
             Start-ScheduledTask 'GHOST Toolbox Tray'; Start-Sleep -Seconds 2
-            if (Get-Process GhostToolboxTray -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Toolbox Tray' 'Minimizing Ghost Toolbox now sends it to the tray - running + starts with Windows' }
+            if (Get-Process GhostToolboxTray -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Toolbox Tray' 'Minimize and close (X) now send Ghost Toolbox to the tray - running + starts with Windows' }
             else { Add-Result 'WARN' 'Toolbox Tray' 'Installed but not running yet - it starts at next sign-in' }
         } else { Add-Result 'FAIL' 'Toolbox Tray' 'Could not build GhostToolboxTray.exe' }
     }

@@ -800,30 +800,58 @@ if (-not (Get-InstalledApp '^StartAllBack$')) {
 } # end step 7
 
 # ---------------------------------------------------------------- 08
-if (Enter-GhostStep 8 'Call of Duty config (MurkTweaks)') {
+if (Enter-GhostStep 8 'Call of Duty settings (MurkTweaks graphics)') {
 $codBackup = Join-Path $BackupDir 'CallOfDuty\players'
-$codLive = "$env:LOCALAPPDATA\Activision\Call of Duty\players"
-# Is the game installed? (Xbox app puts it in <drive>:\XboxGames\Call of Duty, package 38985CA0.COREBase)
-$codInstall = @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.Root 'XboxGames\Call of Duty' }) | Where-Object { Test-Path $_ } | Select-Object -First 1
-$codPkg = Get-AppxPackage -Name '38985CA0.COREBase' -ErrorAction SilentlyContinue
-$codInstalled = [bool]($codInstall -or $codPkg)
-if (-not (Test-Path $codBackup)) { Add-Result 'SKIP' 'Call of Duty' 'No COD config in backup' }
-elseif (-not $codInstalled) {
-    Add-Result 'INFO' 'Call of Duty' 'Call of Duty is not installed - your config (MurkTweaks) is NOT applied yet'
-    Add-Manual 'Call of Duty' 'Install Call of Duty in the Xbox app, start it once and close it, then run GHOST SETUP > Restore again - it applies your config then'
+# Only the game-wide graphics file(s) (s.*.txt) are used. Not the backup PC's per-account files (binds,
+# sensitivity - personal), and this PC's own monitor, refresh rate, resolution and sound devices are kept.
+$codGlobal = @(Get-ChildItem $codBackup -File -Filter 's.*.txt' -ErrorAction SilentlyContinue)
+$codMachine = '^(Monitor|RefreshRate|Resolution|SoundOutputDevice|SoundInputDevice|VoiceOutputDevice)@'
+# Where is Call of Duty installed? Xbox app, Steam or Battle.net
+$codWhere = New-Object System.Collections.Generic.List[string]
+if ((Get-AppxPackage -Name '38985CA0.COREBase' -ErrorAction SilentlyContinue) -or (@(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.Root 'XboxGames\Call of Duty' }) | Where-Object { Test-Path $_ })) { $codWhere.Add('Xbox app') }
+foreach ($u in Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Call of Duty*' }) {
+    $how = "$($u.UninstallString) $($u.Publisher)"
+    $w = if ($how -match 'steam') { 'Steam' } elseif ($how -match 'Battle\.net|Blizzard') { 'Battle.net' } else { 'PC' }
+    if (-not $codWhere.Contains($w)) { $codWhere.Add($w) }
+}
+# The game makes its settings folder the first time it starts (which folder depends on the launcher)
+$codDirs = @("$env:LOCALAPPDATA\Activision\Call of Duty\players", (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Call of Duty\players')) | Where-Object { Test-Path $_ }
+$script:CodApplied = @()
+if (-not $codGlobal) { Add-Result 'SKIP' 'Call of Duty' 'No Call of Duty settings in backup' }
+elseif ($codWhere.Count -eq 0 -and -not $codDirs) {
+    Add-Result 'INFO' 'Call of Duty' 'Call of Duty is not installed - its settings are applied once it is'
+    Add-Manual 'Call of Duty' 'Install Call of Duty (Xbox app, Steam or Battle.net), start it once and close it, then run GHOST SETUP > 2 again'
+}
+elseif (-not $codDirs) {
+    Add-Result 'INFO' 'Call of Duty' "Call of Duty installed ($($codWhere -join ', ')) but never started - settings not applied yet"
+    Add-Manual 'Call of Duty' 'Start Call of Duty once and close it, then run GHOST SETUP > 2 again'
+}
+elseif (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'cod*' -or $_.Path -like '*\Call of Duty\*' }).Count -gt 0) {
+    Add-Result 'FAIL' 'Call of Duty' 'Call of Duty is running - close the game and run GHOST SETUP > 2 again'
 }
 else {
-    Add-Result 'OK' 'Call of Duty' "Call of Duty installed$(if ($codInstall) { " ($codInstall)" })"
-    $codRunning = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\XboxGames\Call of Duty\*' })
-    if ($codRunning.Count -gt 0) {
-        Add-Result 'FAIL' 'Call of Duty' 'COD is running - close the game and run GHOST SETUP > Restore again (it would overwrite the config)'
-    } else {
-        $ok = Copy-Verified $codBackup $codLive 'Call of Duty' 'COD graphics + profile config'
-        if ($ok -and -not $DryRun -and $Mf.CodReadOnlyFiles) {
-            foreach ($rf in $Mf.CodReadOnlyFiles) { $p = Join-Path $codLive $rf; if (Test-Path $p) { (Get-Item $p).IsReadOnly = $true } }
-            Add-Result 'OK' 'Call of Duty' "Read-only lock re-applied to $(@($Mf.CodReadOnlyFiles).Count) file(s)"
+    if ($codWhere.Count) { Add-Result 'OK' 'Call of Duty' "Call of Duty installed ($($codWhere -join ', '))" }
+    foreach ($dir in $codDirs) {
+        foreach ($g in $codGlobal) {
+            $dst = Join-Path $dir $g.Name
+            if (-not (Test-Live 'Call of Duty' "apply MurkTweaks graphics to $dst (keeps this PC's monitor + sound devices)")) { continue }
+            try {
+                $mine = @{}   # this PC's own monitor / sound lines, if the game already wrote them
+                if (Test-Path $dst) {
+                    foreach ($l in [IO.File]::ReadAllLines($dst)) { if ($l -match $codMachine) { $mine[$l.Split('@')[0]] = $l } }
+                    if (-not (Test-Path "$dst.before-ghost")) { Copy-Item $dst "$dst.before-ghost" -Force }
+                    (Get-Item $dst).IsReadOnly = $false
+                }
+                $out = foreach ($l in [IO.File]::ReadAllLines($g.FullName)) {
+                    if ($l -match $codMachine) { $k = $l.Split('@')[0]; if ($mine.ContainsKey($k)) { $mine[$k] } }   # backup PC's value dropped
+                    else { $l }
+                }
+                [IO.File]::WriteAllText($dst, (($out -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
+                if (@($Mf.CodReadOnlyFiles) -contains $g.Name) { (Get-Item $dst).IsReadOnly = $true }
+                $script:CodApplied += $dst
+                Add-Result 'OK' 'Call of Duty' "MurkTweaks graphics applied: $dst"
+            } catch { Add-Result 'FAIL' 'Call of Duty' "Could not write $dst ($($_.Exception.Message))" }
         }
-        if (-not $ok) { Add-Manual 'Call of Duty' 'Copy Backup\CallOfDuty\players into %LOCALAPPDATA%\Activision\Call of Duty\players, or re-download the config from https://x.com/MurkTweaks' }
     }
 }
 } # end step 8
@@ -1394,13 +1422,9 @@ if (Test-StepRan 7) {
     elseif ($orbNow) { Add-Result 'WARN' 'Verify' 'Start button image missing - pick one again: GHOST SETUP > 7' }
     else { Add-Result 'OK' 'Verify' 'Start button: normal Windows one' }
 }
-if ((Test-StepRan 8) -and $codBackup -and (Test-Path $codBackup) -and $codInstalled) {
-    $codBad = 0
-    foreach ($cf in Get-ChildItem $codBackup -Recurse -File) {
-        $lf = Join-Path $codLive $cf.FullName.Substring($codBackup.Length + 1)
-        if (-not (Test-Path $lf) -or (Get-FileHash $lf).Hash -ne (Get-FileHash $cf.FullName).Hash) { $codBad++ }
-    }
-    if ($codBad -eq 0) { Add-Result 'OK' 'Verify' 'COD config matches backup' } else { Add-Result 'FAIL' 'Verify' "$codBad COD config file(s) differ from backup" }
+if ((Test-StepRan 8) -and $script:CodApplied) {
+    $codBad = @($script:CodApplied | Where-Object { -not (Test-Path $_) }).Count
+    if ($codBad -eq 0) { Add-Result 'OK' 'Verify' "Call of Duty MurkTweaks graphics in place ($(@($script:CodApplied).Count) file(s))" } else { Add-Result 'FAIL' 'Verify' "$codBad Call of Duty settings file(s) missing" }
 }
 if ($Mf.PowerPlanGuid -and (Test-StepRan 9)) {
     if ((powercfg /getactivescheme | Out-String) -match $Mf.PowerPlanGuid) { Add-Result 'OK' 'Verify' "Power plan $($Mf.PowerPlanName)" } else { Add-Result 'WARN' 'Verify' 'Power plan is not the backed-up one' }

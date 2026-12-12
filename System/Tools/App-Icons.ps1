@@ -16,6 +16,26 @@ $pf86 = ${env:ProgramFiles(x86)}; $pf = $env:ProgramFiles; $la = $env:LOCALAPPDA
 # Id, Name, Icon (source candidates; a scriptblock is run to find it), Match (shortcut target patterns),
 # Mode (how the logo is lifted out of the icon: light / alpha / shape), Kind (app / folders / thispc / recyclebin)
 $Xbox = { $p = Get-AppxPackage Microsoft.GamingApp -ErrorAction SilentlyContinue; if ($p) { Join-Path $p.InstallLocation 'Assets\Xbox_AppList.targetsize-256_altform-unplated.png' } }
+# Games: found from Steam (any library), Battle.net, the Xbox app or Windows' list of installed programs;
+# their icon is a clean round logo shipped with GHOST SETUP (AppIconExtras\logos) so every look matches
+function Find-Game([string[]]$Folders, [string]$Logo) {
+    $roots = New-Object System.Collections.Generic.List[string]
+    foreach ($s in "$pf86\Steam", "$pf\Steam") {
+        $vdf = Join-Path $s 'steamapps\libraryfolders.vdf'
+        if (Test-Path $vdf) { foreach ($m in [regex]::Matches((Get-Content $vdf -Raw), '"path"\s+"([^"]+)"')) { $roots.Add((Join-Path ($m.Groups[1].Value -replace '\\\\', '\') 'steamapps\common')) } }
+        $roots.Add((Join-Path $s 'steamapps\common'))
+    }
+    foreach ($d in Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue) { $roots.Add((Join-Path $d.Root 'XboxGames')); $roots.Add((Join-Path $d.Root 'SteamLibrary\steamapps\common')) }
+    $roots.Add($pf86); $roots.Add($pf)
+    $found = $false
+    foreach ($r in $roots) { foreach ($n in $Folders) { if (Test-Path (Join-Path $r $n)) { $found = $true; break } }; if ($found) { break } }
+    if (-not $found) {
+        $found = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $n = $_.DisplayName; $Folders | Where-Object { $n -like "$_*" } })
+    }
+    if (-not $found) { return }
+    foreach ($p in (Join-Path $Root "extras\logos\$Logo"), (Join-Path $Root "extras\AppIconExtras\logos\$Logo"), (Join-Path $PSScriptRoot "AppIconExtras\logos\$Logo")) { if (Test-Path $p) { return $p } }
+}
 $Apps = @(
     @{ Id = 'discord';     Name = 'Discord';         Icon = @("$la\Discord\app.ico");                                                                   Match = @("$la\Discord\*") }
     @{ Id = 'steam';       Name = 'Steam';           Icon = @("$pf86\Steam\steam.exe", "$pf\Steam\steam.exe");                                         Match = @('*\Steam\steam.exe') }
@@ -34,6 +54,12 @@ $Apps = @(
     @{ Id = 'gcc';         Name = 'GIGABYTE Control Center'; Icon = @("$pf\GIGABYTE\Control Center\GCC.exe");                                          Match = @('*\GIGABYTE\Control Center\*') }
     @{ Id = 'ghosttoolbox'; Name = 'Ghost Toolbox';  Icon = @('C:\Ghost Toolbox\GHOST-TOOLBOX.X64.EXE');                                Match = @('*\Ghost Toolbox\GHOST-TOOLBOX*.EXE') }
     @{ Id = 'opencode';    Name = 'OpenCode';        Icon = @("$la\Programs\ai.opencode.desktop\OpenCode.exe", "$la\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\Programs\ai.opencode.desktop\OpenCode.exe"); Match = @('*\ai.opencode.desktop\OpenCode.exe') }
+    # Url = Steam / Battle.net web shortcuts (.url) on the desktop; LinkName = shortcuts with no program path (Xbox games)
+    @{ Id = 'arcraiders';  Name = 'ARC Raiders';     Icon = @({ Find-Game @('Arc Raiders', 'ARC Raiders') 'arcraiders.png' }); Remember = $true
+       Match = @('*\Arc Raiders\PioneerGame*.exe'); Url = @('steam://rungameid/1808500*'); LinkName = @('ARC Raiders.lnk') }
+    @{ Id = 'callofduty';  Name = 'Call of Duty';    Icon = @({ Find-Game @('Call of Duty') 'callofduty.png' }); Remember = $true
+       Match = @('*\Call of Duty\*cod*.exe', '*\Call of Duty\*bootstrapper*.exe', '*Battle.net*.exe*auks*'); Url = @('steam://rungameid/1938090*', 'steam://rungameid/2933620*', 'battlenet://*auks*')
+       LinkName = @('Call of Duty.lnk', 'Call of Duty®.lnk', 'Call of Duty HQ.lnk') }
     @{ Id = 'spotify';     Name = 'Spotify';         Icon = @("$env:APPDATA\Spotify\Spotify.exe");                                                      Match = @('*\Spotify\Spotify.exe') }
     @{ Id = 'obs';         Name = 'OBS Studio';      Icon = @("$pf\obs-studio\bin\64bit\obs64.exe");                                                    Match = @('*\obs-studio\bin\64bit\obs64.exe') }
     @{ Id = 'ubisoft';     Name = 'Ubisoft Connect'; Icon = @("$pf86\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe", "$pf86\Ubisoft\Ubisoft Game Launcher\upc.exe"); Match = @('*\Ubisoft Game Launcher\*') }
@@ -108,16 +134,36 @@ function ConvertTo-V2($h) { if (-not $h.ContainsKey('_v')) { foreach ($k in @($h
 function Read-Choices { $h = @{}; if (Test-Path $Choices) { (Get-Content $Choices -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $h[$_.Name] = $_.Value } }; if ($h.Count) { $h = ConvertTo-V2 $h } else { $h['_v'] = 2 }; $h }
 function Save-Choices($h) { ($h | ConvertTo-Json) | Set-Content $Choices -Encoding UTF8 }
 
+$NotHere = '\\GHOST-SETUP[^\\]*\\|\\Backup(_previous|_download)?\\'   # never touch shortcuts saved inside a GHOST SETUP backup
 function Get-AppLinks($app) {
-    if (-not $app.Match -and -not $app.LinkName) { return }
+    if (-not $app.Match -and -not $app.LinkName -and -not $app.Url) { return }
     $sh = New-Object -ComObject WScript.Shell
     $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
               [Environment]::GetFolderPath('CommonPrograms'), (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),
               # hidden shortcuts Windows uses for the taskbar icon of RUNNING apps that aren't pinned (Steam, Battle.net...)
               (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\ImplicitAppShortcuts'))
-    foreach ($f in (Get-ChildItem $dirs -Recurse -Filter *.lnk -ErrorAction SilentlyContinue)) {
+    if ($app.Url) {   # web shortcuts (.url): Steam / Battle.net games on the desktop
+        foreach ($f in (Get-ChildItem $dirs -Recurse -Filter *.url -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch $NotHere })) {
+            $txt = Get-Content -LiteralPath $f.FullName -ErrorAction SilentlyContinue
+            $u = ($txt | Where-Object { $_ -like 'URL=*' } | Select-Object -First 1); if (-not $u) { continue }; $u = $u.Substring(4)
+            if (-not ($app.Url | Where-Object { $u -like $_ })) { continue }
+            $file = ($txt | Where-Object { $_ -like 'IconFile=*' } | Select-Object -First 1); $idx = ($txt | Where-Object { $_ -like 'IconIndex=*' } | Select-Object -First 1)
+            $lk = [pscustomobject]@{ FullName = $f.FullName; IconLocation = $(if ($file) { '{0},{1}' -f $file.Substring(9), $(if ($idx) { $idx.Substring(10) } else { 0 }) } else { ',0' }) }
+            $lk | Add-Member ScriptMethod Save {
+                $file, $idx = $this.IconLocation -split ',(?=-?\d+$)'
+                $lines = @(Get-Content -LiteralPath $this.FullName | Where-Object { $_ -notlike 'IconFile=*' -and $_ -notlike 'IconIndex=*' })
+                $at = [array]::IndexOf($lines, '[InternetShortcut]'); if ($at -lt 0) { $lines += '[InternetShortcut]'; $at = $lines.Count - 1 }
+                $new = @(); if ($file) { $new += "IconFile=$file"; $new += "IconIndex=$([int]$idx)" }
+                $lines = @($lines[0..$at]) + $new + @(if ($at + 1 -lt $lines.Count) { $lines[($at + 1)..($lines.Count - 1)] })
+                Set-Content -LiteralPath $this.FullName $lines -Encoding Default
+            }
+            [pscustomobject]@{ Path = $f.FullName; Link = $lk }
+        }
+    }
+    foreach ($f in (Get-ChildItem $dirs -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch $NotHere })) {
         $s = $sh.CreateShortcut($f.FullName); $full = "$($s.TargetPath) $($s.Arguments)"
-        if ($app.LinkName) { if ($app.LinkName -contains $f.Name) { [pscustomobject]@{ Path = $f.FullName; Link = $s } }; continue }
+        if ($app.LinkName -and $app.LinkName -contains $f.Name) { [pscustomobject]@{ Path = $f.FullName; Link = $s }; continue }
+        if (-not $app.Match) { continue }
         if ($app.NoArgs -and $s.Arguments.Trim()) { continue }
         foreach ($m in $app.Match) { if ($s.TargetPath -like $m -or $full -like $m) { [pscustomobject]@{ Path = $f.FullName; Link = $s }; break } }
     }
@@ -237,9 +283,17 @@ function Set-AppIcon($app, [string]$look) {
         if ($look -eq 'original') { if (Test-Path $lnk) { if ($sh.CreateShortcut($lnk).Description -eq 'GHOST icon') { Remove-Item $lnk -Force; $changed++ } }; return $changed }
         if (-not (Test-Path $lnk)) { $s = $sh.CreateShortcut($lnk); $s.TargetPath = "$env:WINDIR\explorer.exe"; $s.Arguments = 'shell:AppsFolder\Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App'; $s.Description = 'GHOST icon'; $s.IconLocation = $want; $s.Save(); $changed++ }
     }
+    $mem = $null; $memFile = Join-Path (Join-Path $Root $app.Id) 'originals.json'
+    if ($app.Remember) { $mem = @{}; if (Test-Path $memFile) { (Get-Content $memFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $mem[$_.Name] = $_.Value } } }
     foreach ($l in @(Get-AppLinks $app)) {
-        if ($l.Link.IconLocation -ne $want) { try { $l.Link.IconLocation = $want; $l.Link.Save(); $changed++ } catch { Say "Could not change $($l.Path) ($($_.Exception.Message))" 'Yellow' } }
+        $w = $want
+        if ($mem -ne $null) {
+            if (-not $mem.ContainsKey($l.Path) -and $l.Link.IconLocation -notlike '*GhostIcons*') { $mem[$l.Path] = $l.Link.IconLocation }
+            if ($look -eq 'original') { if ($mem.ContainsKey($l.Path)) { $w = $mem[$l.Path] } else { continue } }
+        }
+        if ($l.Link.IconLocation -ne $w) { try { $l.Link.IconLocation = $w; $l.Link.Save(); $changed++ } catch { Say "Could not change $($l.Path) ($($_.Exception.Message))" 'Yellow' } }
     }
+    if ($mem -ne $null -and $mem.Count) { New-Item -ItemType Directory -Force (Split-Path $memFile) | Out-Null; $mem | ConvertTo-Json | Set-Content $memFile -Encoding UTF8 }
     return $changed
 }function Update-Shell { Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue }
 

@@ -211,7 +211,11 @@ while ($true) {
             Wait-Menu
         }
         '2' {
-            if (-not (Get-BackupInfo 'Backup')) { Write-Host '  No backup on this drive - choose 9 to get it from GitHub, or 1 to save one.' -ForegroundColor Yellow; Wait-Menu; break }
+            if (-not (Get-BackupInfo 'Backup')) {
+                Write-Host '  No backup on this drive yet.' -ForegroundColor Yellow
+                if ((Read-Host '  Get it from your GitHub backup now? Type Y and press Enter').Trim().ToUpper() -eq 'Y') { & (Join-Path $Sys 'Ghost-Cloud.ps1') -Download -NoPause }
+                if (-not (Get-BackupInfo 'Backup')) { Wait-Menu; break }
+            }
             Write-Host ''
             Write-Host '  This changes settings and installs apps on THIS PC.' -ForegroundColor Yellow
             if ((Read-Host '  Type Y and press Enter to start').Trim().ToUpper() -eq 'Y') { & (Join-Path $Sys 'Ghost-Restore.ps1') -NoPause }

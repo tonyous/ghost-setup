@@ -350,6 +350,13 @@ if ($diff.Count) {
     Add-Result 'INFO' 'Preflight' 'Will install the newest NVIDIA driver for THIS card, set the monitor to its best refresh rate, and apply the same settings'
 } else { Add-Result 'OK' 'Preflight' 'Same PC as the backup' }
 
+# Running again on a PC that is already set up (a re-check): keep the icons + Start button already picked here
+$keepLooks = $false
+try { $cj = 'C:\Tools\GhostIcons\choices.json'; if (Test-Path $cj) { $keepLooks = [bool]((Get-Content $cj -Raw | ConvertFrom-Json).PSObject.Properties | Where-Object { $_.Name -notlike '_*' -and $_.Value -ne 'original' }) } } catch {}
+$orbHere = (Get-ItemProperty 'HKCU:\Software\StartIsBack' -ErrorAction SilentlyContinue).OrbBitmap
+if ($orbHere -and (Test-Path -LiteralPath $orbHere) -and $orbHere -notlike '*\Backup*') { $keepLooks = $true }
+if ($keepLooks -and -not $DryRun) { Add-Result 'OK' 'Preflight' 'Already set up here: your app icons + Start button are kept (change them with GHOST SETUP > 7)' }
+
 # Web browser: the user picks which one(s) to install
 $BrowserList = [ordered]@{
     'Brave'   = @{ Id = 'Brave.Brave';     Name = 'Brave';          Match = '^Brave$';           Url = 'https://brave.com/download/';         Sync = 'Turn on Brave Sync to get your bookmarks/passwords back' }
@@ -832,7 +839,7 @@ if (-not (Get-InstalledApp '^StartAllBack$')) {
     [void](Import-RegVerified (Join-Path $BackupDir 'StartAllBack\StartAllBack.reg') 'StartAllBack' 'StartAllBack settings')
     # Start button: the normal Windows one for now - you pick your own at the end of the setup (step 13).
     # (the imported settings hold the backup PC's image path, which doesn't exist here)
-    if (-not $Resumed -and (Test-Live 'StartAllBack' 'Start button back to the normal Windows one (you pick yours at the end)')) {
+    if (-not $Resumed -and -not $keepLooks -and (Test-Live 'StartAllBack' 'Start button back to the normal Windows one (you pick yours at the end)')) {
         Remove-ItemProperty 'HKCU:\Software\StartIsBack' -Name OrbBitmap -ErrorAction SilentlyContinue
         Add-Result 'OK' 'StartAllBack' 'Start button: normal Windows one for now - you pick yours at the end'
     }
@@ -1408,8 +1415,10 @@ $aiWas.Remove('_v')
 $aiDesc = if ($aiWas.Count) { ($aiWas.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ' } else { 'none' }
 $sbTool = Join-Path $Root 'Tools\Start-Button.ps1'
 if (-not (Test-Path $aiTool)) { Add-Result 'WARN' 'Icons' 'Tools\App-Icons.ps1 missing' }
-elseif ($DryRun) { Add-Result 'DRY' 'Icons' 'Would: put every shortcut back to its original icon, then let you pick app icons + the Start button' }
+elseif ($DryRun -and -not $keepLooks) { Add-Result 'DRY' 'Icons' 'Would: put every shortcut back to its original icon, then let you pick app icons + the Start button' }
 elseif ($Resumed) { Add-Result 'OK' 'Icons' 'App icons + Start button: kept what you picked before the restart' }
+elseif ($keepLooks) { if (-not $DryRun) { [void](@(& $aiTool -Repair -Quiet)) }; Add-Result 'OK' 'Icons' 'App icons + Start button: kept what you picked (checked and fixed; change them with GHOST SETUP > 7)' }
+
 else {
     # 1) every shortcut gets the app's own original icon (also fixes pinned shortcuts from the backup PC)
     [void](@(& $aiTool -All original -Quiet))

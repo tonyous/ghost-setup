@@ -29,6 +29,7 @@ param(
     [string]$Browser,
     [string]$Vpn,          # Y / N: install Proton VPN without asking (default: what the backed-up PC had)
     [string]$Xbox,         # Y / N: install Xbox Accessories without asking (default: asked, Enter = Y)
+    [string]$GameApps,     # numbers / names of extra game apps (Epic, EA...) or None - default: asked, Enter = none
     [string]$OpenCode,     # Y / N: install OpenCode (free AI helper, free DeepSeek model) without asking (default: asked, Enter = N)
     [string]$SkipSteps,    # e.g. "3,5" - steps to skip without asking (used after the restart)
     [switch]$Resumed,      # set by the after-restart task (internal)
@@ -442,6 +443,41 @@ else {
 }
 if ($WantXboxAcc) { Add-Result 'OK' 'Apps' 'Xbox Accessories will be installed' } else { Add-Result 'INFO' 'Apps' 'Xbox Accessories not chosen - skipped' }
 
+# Other game apps (Steam, Battle.net and Xbox always come) - pick any, Enter = none
+$GameList = [ordered]@{
+    Epic     = @{ Id = 'EpicGames.EpicGamesLauncher'; Name = 'Epic Games Launcher';     Match = '^Epic Games Launcher$';     Url = 'https://store.epicgames.com/download' }
+    EA       = @{ Id = 'ElectronicArts.EADesktop';    Name = 'EA app';                  Match = '^EA app$';                  Url = 'https://www.ea.com/ea-app' }
+    Ubisoft  = @{ Id = 'Ubisoft.Connect';             Name = 'Ubisoft Connect';         Match = '^Ubisoft Connect';          Url = 'https://ubisoftconnect.com/' }
+    Rockstar = @{ Id = 'RockstarGames.Launcher';      Name = 'Rockstar Games Launcher'; Match = '^Rockstar Games Launcher';  Url = 'https://www.rockstargames.com/downloads' }
+    GOG      = @{ Id = 'GOG.Galaxy';                  Name = 'GOG GALAXY';              Match = '^GOG GALAXY';               Url = 'https://www.gog.com/galaxy' }
+    Amazon   = @{ Id = 'Amazon.Games';                Name = 'Amazon Games';            Match = '^Amazon Games';             Url = 'https://gaming.amazon.com/' }
+}
+$gKeys = @($GameList.Keys)
+$ChosenGames = $null
+if ($GameApps) {
+    if ($GameApps -match '^(none|n|0)$') { $ChosenGames = @() }
+    else { $ChosenGames = @($GameApps -split '[,; ]+' | ForEach-Object { if ($_ -match '^\d+$' -and [int]$_ -ge 1 -and [int]$_ -le $gKeys.Count) { $gKeys[[int]$_ - 1] } elseif ($GameList.Contains($_)) { $_ } } | Select-Object -Unique) }
+} elseif ($DryRun) { $ChosenGames = $gKeys }
+elseif ($Yes) { $ChosenGames = @($gKeys | Where-Object { Get-InstalledApp $GameList[$_].Match }) }
+else {
+    Write-Host ''
+    Write-Host '    Any other game apps? (Steam, Battle.net and the Xbox app are always installed)' -ForegroundColor Cyan
+    for ($i = 0; $i -lt $gKeys.Count; $i++) {
+        $g = $GameList[$gKeys[$i]]
+        Write-Host ("      [{0}] {1}{2}" -f ($i + 1), $g.Name, $(if (Get-InstalledApp $g.Match) { '   (already installed)' } else { '' }))
+    }
+    while ($null -eq $ChosenGames) {
+        $a = Read-Host '    Type a number, or several like 1,2  (just press Enter for none)'
+        if (-not $a.Trim() -or $a.Trim() -eq '0') { $ChosenGames = @(); break }
+        $nums = @($a -split '[,; ]+' | Where-Object { $_ })
+        if (@($nums | Where-Object { $_ -notmatch '^\d+$' -or [int]$_ -lt 1 -or [int]$_ -gt $gKeys.Count }).Count) { Write-Host '    Not one of the numbers above - try again' -ForegroundColor Yellow; continue }
+        $ChosenGames = @($nums | ForEach-Object { $gKeys[[int]$_ - 1] } | Select-Object -Unique)
+    }
+}
+$ChosenGames = @($ChosenGames)
+if ($ChosenGames.Count) { Add-Result 'OK' 'Apps' "Game apps: $(($ChosenGames | ForEach-Object { $GameList[$_].Name }) -join ', ')" }
+else { Add-Result 'INFO' 'Apps' 'No extra game apps chosen (Steam, Battle.net, Xbox only)' }
+
 # OpenCode (free AI coding helper) with the free DeepSeek model at max effort - always asked, Enter = No
 if ($OpenCode) { $WantOpenCode = $OpenCode -match '^(y|yes|1|true)$' }
 elseif ($DryRun) { $WantOpenCode = $true }
@@ -473,8 +509,6 @@ $apps = @(
     @{ Id = '7zip.7zip';                          Name = '7-Zip';                    Match = '^7-Zip';                                                Url = 'https://www.7-zip.org/' },
     @{ Id = 'Microsoft.EdgeWebView2Runtime';      Name = 'WebView2 runtime (Xbox app sign-in)'; Match = '^Microsoft Edge WebView2 Runtime';                  Url = 'https://developer.microsoft.com/microsoft-edge/webview2/'; Direct = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'; DirectFile = 'MicrosoftEdgeWebview2Setup.exe'; DirectArgs = '/silent /install' },
     @{ Id = 'Valve.Steam';                        Name = 'Steam';                    Match = '^Steam$';                                               Url = 'https://store.steampowered.com/about/' },
-    @{ Id = 'EpicGames.EpicGamesLauncher';        Name = 'Epic Games Launcher';      Match = '^Epic Games Launcher$';                                 Url = 'https://store.epicgames.com/download' },
-    @{ Id = 'ElectronicArts.EADesktop';           Name = 'EA app';                   Match = '^EA app$';                                              Url = 'https://www.ea.com/ea-app' },
     @{ Id = 'Blizzard.BattleNet';                 Name = 'Battle.net';               Match = '^Battle\.net$';                                         Url = 'https://download.battle.net/'; Direct = 'https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live'; DirectFile = 'Battle.net-Setup.exe'; DirectArgs = '--lang=enUS --installpath="C:\Program Files (x86)\Battle.net"' },
     @{ Id = 'Discord.Discord';                    Name = 'Discord';                  Match = '^Discord$';                                             Url = 'https://discord.com/download'; Direct = 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64'; DirectFile = 'DiscordSetup.exe'; DirectArgs = '-s' },
     @{ Id = 'ShareX.ShareX';                      Name = 'ShareX';                   Match = '^ShareX';                                               Url = 'https://getsharex.com/' },
@@ -484,6 +518,7 @@ $apps = @(
     @{ Id = 'Nvidia.PhysX';                       Name = 'NVIDIA PhysX';             Match = '^NVIDIA PhysX';                                         Url = 'https://www.nvidia.com/drivers/' }
 )
 foreach ($k in $ChosenBrowsers) { $apps += $BrowserList[$k] }   # the browser(s) picked in step 1
+foreach ($k in $ChosenGames) { $apps += $GameList[$k] }      # extra game apps picked at the start
 if ($WantVpn) { $apps += $VpnApp }                               # Proton VPN, if picked in step 1
 if ($SkipApps) { Add-Result 'SKIP' 'Apps' 'Skipped (-SkipApps)' }
 else {
@@ -1504,7 +1539,7 @@ $cpuMaker = if ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue |
 if ($board -and $board.Product) {
     Add-Manual 'Drivers' "Motherboard drivers: go to the $($board.Manufacturer) website > Support > $($board.Product) and install the $cpuMaker, audio, LAN and WiFi drivers"
 } else { Add-Manual 'Drivers' "Install your motherboard's $cpuMaker, audio, LAN and WiFi drivers from its maker's website" }
-Add-Manual 'Sign in' 'Sign in to Discord, Steam, Epic Games, EA app, Battle.net and the Xbox app (games are not installed by GHOST SETUP)'
+Add-Manual 'Sign in' 'Sign in to Discord, Steam, Battle.net, any other game apps you picked and the Xbox app (games are not installed by GHOST SETUP)'
 foreach ($k in $ChosenBrowsers) { Add-Manual $BrowserList[$k].Name "$($BrowserList[$k].Sync) (not backed up on purpose)" }
 # (the default browser is never changed - that stays the person's own choice)
 
@@ -1550,6 +1585,7 @@ if (-not $DryRun -and -not $Resumed -and -not $NoRestart -and ($script:NeedsRebo
         $argLine += " -Vpn $(if ($WantVpn) { 'Y' } else { 'N' })"   # the after-restart part does not ask again
 $argLine += " -Xbox $(if ($WantXboxAcc) { 'Y' } else { 'N' })"
 $argLine += " -OpenCode $(if ($WantOpenCode) { 'Y' } else { 'N' })"
+$argLine += " -GameApps $(if ($ChosenGames.Count) { $ChosenGames -join ',' } else { 'None' })"
         try {
             $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
             $tr = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"

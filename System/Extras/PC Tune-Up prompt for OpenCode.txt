@@ -46,6 +46,9 @@ The PROBLEMS + FIXES section near the end tells you what to do when something go
 7. Keep a log of every command and result in "Desktop\PC Tune-Up log <date>.txt". Keep your progress in
    "Desktop\PC Tune-Up progress.txt" (which phase/step is done) after every step.
 8. Never kill msedgewebview2.exe, explorer.exe, audiodg.exe, or any Ghost / game / overclocking program.
+9. Put EVERY file you download or unpack in "C:\PC Tune-Up Backup\downloads\" and every script you write in
+   "C:\PC Tune-Up Backup\scripts\" (never loose in Temp, Desktop or C:\), so you can clean up after yourself at the end.
+10. CLEAN UP AFTER YOURSELF (Phase 8): nothing temporary you made may be left behind.
 
 === PHASE 0 - CHECK (and resume) ===
 - If "Desktop\PC Tune-Up progress.txt" exists: read it, tell me where we stopped, and carry on from there
@@ -59,6 +62,15 @@ The PROBLEMS + FIXES section near the end tells you what to do when something go
   PendingFileRenameOperations). If one is pending: ask me to restart first, then paste the prompt again.
 - Desktop or laptop? (Win32_Battery / Win32_SystemEnclosure ChassisTypes). Laptops: ask before power changes on battery.
 - Ask me to close games, launchers and anything important that is open.
+- GHOST SETUP: look for it (a folder with "GHOST SETUP.bat" and "System\Ghost-Restore.ps1": check E:\GHOST-SETUP,
+  every drive's root, Desktop, Documents, Downloads, USB sticks; Get-ChildItem -Depth 3 -Filter "GHOST SETUP.bat").
+  If it is there, this PC was set up by GHOST SETUP and ALL of its settings must still be in place at the end:
+  run its own check (it only looks, it changes nothing; takes a few minutes):
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<GHOST SETUP folder>\System\Ghost-Restore.ps1" -DryRun -Yes -NoPause
+  Save the whole output to "C:\PC Tune-Up Backup\ghost-check-BEFORE.txt". Lines with [OK] = in place,
+  "Would:" = not done yet, FAIL = broken. Show me a short summary (counts + anything not OK).
+  With GHOST SETUP on the PC: KEEP its active power plan (do not switch plans - change the settings inside it in
+  Phase 5), and keep its NVIDIA settings (normal driver upgrade, never a clean install).
 
 === PHASE 1 - RESTORE POINT + BACKUPS (verify them) ===
 - If System Protection is off on C:, turn it on for C: only (Enable-ComputerRestore -Drive "C:\") and set its
@@ -190,6 +202,28 @@ me the output. If I type "undo the PC tune-up" at any time, do exactly what this
 - Tell me: restart needed or not; how to undo everything (the "UNDO PC Tune-Up" desktop shortcut, the restore point name and date, and
   "Settings > System > About > System protection > System Restore"; driver backup and registry backup folders);
   anything I should do by hand (for example a BIOS update - with the link, never done by you).
+- GHOST SETUP (if it is on this PC): run its check again exactly as in Phase 0, save it as
+  "C:\PC Tune-Up Backup\ghost-check-AFTER.txt", and compare with BEFORE line by line. Every item that was [OK]
+  before must still be [OK]. For anything that changed: tell me what and why (a new driver can reset NVIDIA settings,
+  a network driver can reset adapter settings). Fix it the GHOST way: tell me to open GHOST SETUP and press 2
+  (it re-checks and puts back only what is missing - safe to run again; just press Enter through its questions),
+  then run the check once more and show me it is all [OK]. Do not edit GHOST SETUP's files.
+  Power settings you changed inside the plan (with my YES) are expected differences - list them as expected.
+
+=== PHASE 8 - CLEAN UP AFTER YOURSELF (then check it is clean) ===
+- Delete everything in "C:\PC Tune-Up Backup\downloads\" (installers, zips, extracted driver folders).
+- Delete installer leftovers that drivers unpack: C:\NVIDIA, C:\AMD, C:\Intel, C:\Drivers (ONLY folders that
+  contain just unpacked installers made today - check the dates first, never delete anything older without asking).
+- Delete the empty C:\Windows\SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe\MicrosoftEdge.exe if you made it.
+- Remove any scheduled task, service, startup entry or temporary registry value YOU added during the tune-up
+  (except the UNDO shortcut). Put SystemRestorePointCreationFrequency back if not done yet.
+- Delete Temp files you made (%TEMP% items with today's date that came from your downloads/installers only).
+- KEEP (these are the way back): the restore point, "C:\PC Tune-Up Backup\Drivers", "\Registry",
+  "powerplan-before.pow", before.json, Undo-PC-TuneUp.ps1, the ghost-check files, the logs, the BEFORE / AFTER
+  files and the "UNDO PC Tune-Up" desktop shortcut.
+- Then CHECK it is clean: list what is left in "C:\PC Tune-Up Backup" with sizes, confirm the downloads folder is
+  empty and nothing you made is left in Temp / C:\ / the Desktop except the files above. Show me how much space
+  was freed.
 - Mark everything done in "Desktop\PC Tune-Up progress.txt".
 
 === PROBLEMS + FIXES (read before you start) ===

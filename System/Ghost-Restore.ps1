@@ -542,6 +542,29 @@ else {
         if (Get-AppxPackage -Name 'Microsoft.GamingServices' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Gaming Services - installed + verified' }
         else { Add-Result 'FAIL' 'Apps' 'Gaming Services - could not install automatically'; Add-Manual 'Apps' 'Open the Xbox app > Settings > General > fix Gaming Services, or run the Xbox Fix shortcut' }
     }
+    # OCCT (stability / stress test, free Personal edition): official download, signed by OCBASE,
+    # one program file - goes in C:\Program Files\OCCT with a desktop + Start menu shortcut
+    $occtDir = Join-Path $env:ProgramFiles 'OCCT'; $occtExe = Join-Path $occtDir 'OCCT.exe'
+    if (Test-Path $occtExe) { Add-Result 'OK' 'Apps' 'OCCT - already there' }
+    elseif (Test-Live 'Apps' 'download OCCT (stress test) + desktop shortcut') {
+        $dl = if ($online) { Get-Download 'https://www.ocbase.com/download/edition:Personal/os:Windows' 'OCCT.exe' 50 } else { $null }
+        $sig = if ($dl) { Get-AuthenticodeSignature $dl } else { $null }
+        if ($sig -and $sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'OCBASE') {
+            New-Item -ItemType Directory -Force $occtDir | Out-Null
+            Copy-Item $dl $occtExe -Force
+            Add-Result 'OK' 'Apps' 'OCCT - downloaded (signed by OCBASE) + verified'
+        } else {
+            Add-Result 'FAIL' 'Apps' 'OCCT - could not download it'
+            Add-Manual 'Apps' 'Download OCCT from https://www.ocbase.com/download'
+        }
+    }
+    if ((Test-Path $occtExe) -and (Test-Live 'Apps' 'OCCT desktop + Start menu shortcut')) {
+        $sh = New-Object -ComObject WScript.Shell
+        foreach ($lnkPath in "$env:PUBLIC\Desktop\OCCT.lnk", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\OCCT.lnk") {
+            $lnk = $sh.CreateShortcut($lnkPath); $lnk.TargetPath = $occtExe; $lnk.WorkingDirectory = $occtDir; $lnk.Description = 'OCCT - stability test'; $lnk.Save()
+        }
+        if (Test-Path "$env:PUBLIC\Desktop\OCCT.lnk") { Add-Result 'OK' 'Apps' 'OCCT shortcut on the desktop' }
+    }
     # Xbox Accessories (only if picked at the start)
     if ($WantXboxAcc) {
         if (Get-AppxPackage -Name 'Microsoft.XboxDevices' -ErrorAction SilentlyContinue) { Add-Result 'OK' 'Apps' 'Xbox Accessories - already installed' }
